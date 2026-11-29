@@ -5,8 +5,11 @@ nav:
     - Overview: index.md
     - What the tools read and write: commands.md
     - Test machines: machines.md
+    - Test machines in detail: machines-details.md
     - Pinned downloads: pinned-downloads.md
+    - Pinned downloads in detail: pinned-downloads-details.md
     - Publishing: publishing.md
+    - Publishing in detail: publishing-details.md
     - The stories library: stories.md
     - Decisions: decisions.md
 validation:
