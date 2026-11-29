@@ -6,4 +6,4 @@ without a person, moves named pins, and holds the shared checks - `check-actions
 repository's workflow calls it.
 
 - Exit codes are answers: 0 yes, 1 refused, another code when it could not answer. What each check reads is in the
-  [documentation](../doc/index.md).
+  [documentation](../doc/commands.md).

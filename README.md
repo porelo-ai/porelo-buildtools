@@ -4,8 +4,27 @@
 
 > **Crazy chicken - just hatched.** Interfaces, formats and even the purpose may change any day. Use it only to try ideas, never to build on.
 
-The build and test tooling shared by the Porelo repositories, published to Maven Central under
-`org.fuin.porelo`.
+## What it is
+
+The build and test tooling every Porelo repository builds and tests with; none of it ships to a person who runs Porelo.
+
+- **Test machines**: rents the machines the acceptance tests run on, and the snapshots they boot from.
+- **Release checks**: decides what a release may publish and checks the packages and documents before they go out.
+- **Pins**: installs the pinned GraalVM in a build and moves named pins.
+
+A repository's build runs one as a Maven plugin's dependency, for example to install the pinned JDK:
+
+```
+./mvnw -B -s settings.xml -N exec:exec@machines -Dmachines.args=jdk
+```
+
+## Installing
+
+The tools are published to Maven Central under `org.fuin.porelo`. `porelo` names their version in its root pom and
+publishes it in `porelo-bom`; every other repository imports `porelo-bom` at the `porelo` version it builds against,
+and so takes the build tools without a version of its own.
+
+## Overview
 
 **Documentation: [porelo-ai.github.io/buildtools](https://porelo-ai.github.io/buildtools/)**, one chapter of
 [all of Porelo's documentation](https://porelo-ai.github.io).

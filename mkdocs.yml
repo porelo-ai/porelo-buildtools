@@ -3,9 +3,11 @@ docs_dir: doc
 strict: true
 nav:
     - Overview: index.md
+    - What the tools read and write: commands.md
     - Test machines: machines.md
     - Pinned downloads: pinned-downloads.md
     - Publishing: publishing.md
+    - The stories library: stories.md
     - Decisions: decisions.md
 validation:
     links:

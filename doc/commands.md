@@ -1,0 +1,383 @@
+# What the tools read and write
+
+Every command of the build tools in detail: what it reads, what it refuses and what it writes.
+
+## The tools in full
+
+| Artifact | What it does | Commands |
+|---|---|---|
+| `porelo-machines` | Rents test machines and the snapshots they boot from, runs the agent repositories' acceptance legs on them, and installs the pinned GraalVM and musl toolchain in a build; `musl --pins` prints the toolchain's two digests for a cache key. A rebuilt snapshot deletes the older ones of its system labelled for CI, keeping the one before it as a fallback, and says each. A leg whose build is cancelled ends its suite and gives its machines back at once. A leg installs Porelo from the repository's `releases` on a tag run and from its `snapshots` otherwise; `--channel` on `acceptance` and `lease` names one, and `acceptance --candidate` needs no `--package`. A snapshot proves itself by building `porelo`: every module the tree's own `ci/leg-build.sh` names, on the JVM, then the stub agent's native image alone. It says where that build stands as it moves, and every five minutes while it does not, and stops it after 40 minutes with the log's end, the load, the memory and the SELinux denials. Every server it rents carries the end of its job's time, and `sweep` deletes only servers past it or without one. | `sweep`, `snapshot`, `acceptance`, `lease`, `jdk`, `musl` |
+| `porelo-release` | Checks that every workflow step is pinned by commit, that a repository's shared rules, its shared skills and its `.editorconfig` are copied byte for byte, that no page or source cites an issue by its number, that every commit message of a range keeps the shared rule, that a release builds and packages with no snapshot, that a repository asks Sonatype only about the snapshot groups it lists, that a deploy dry run went through the publishing plugin in every module and sent nothing off the machine, that native binaries need no newer C library or zlib than their packages declare, that the built `.deb` and `.rpm` carry the project's version, writes a package's third-party notices from the jars compiled into it and its bill, that every page of a documentation chapter is in its navigation once and every link on it can be followed, that every Maven module has a README linking its submodules, that an agent's pinned CLI, each artifact of it by its own pin, is the one its download names, and that no file outside the provider implementation names a cloud provider or its server types; records those artifacts in the package's bill; moves named pins; deletes old snapshot packages from Artifactory; fills the organization's Artifactory with every file this repository pins. | `check-actions`, `check-workflows`, `check-shared`, `check-citations`, `check-commits`, `check-doc-site`, `check-readmes`, `check-releases`, `check-deploy`, `check-linkage`, `check-package-version`, `third-party-notices`, `prune-snapshots`, `pinned-mirror`, `check-pin`, `check-providers`, `add-fetched-cli`, `compare-bills`, `update`, … |
+| `porelo-json` | The JSON reader and writer `porelo-release` and `porelo-machines` share, and `porelo`'s `dist/package-check` reads. | - |
+
+See [test machines](machines.md) for requests by kind, credentials, and cleanup.
+
+## What `check-citations` reads
+
+Every committed text file: what `git ls-files` names in a checkout, every file in a tree exported from a commit. A
+binary file - one holding a NUL byte or bytes that are not UTF-8 - is skipped and counted, and so is a file no person
+writes: an SVG image's path data, a lock file's hashes. Build output is not read. Nothing outside the repository is
+read - no other repository's `project.yml`, no checkout beside it, nothing over the network - so another repository's
+state never decides this one's check. Issues live in a tracker, so no file names one:
+
+- **No issue number**: an old id of one or two capitals and two or three digits (`S256`, PKCE's challenge method,
+  aside), or a reference GitHub links to an issue of the project: `porelo-ai/<repository>#<n>`, `GH-<n>` or the
+  issue's address, with or without its scheme and `www.`, the owner in any case. A bare `#<n>` is none, being far more
+  often a colour, a stack frame or an anchor in a file, and neither is another project's issue address. A number is
+  told by its shape alone, so `IPv4`, `x86_64` or `SHA256` is none, and an id of another form - one digit, four, or
+  three capitals - passes.
+- **Every `issues/` and `stories/` directory**, at the root or below it, is read like any other directory; a test's
+  fixture that holds issue numbers on purpose is named in `citations-exempt.txt`.
+- **A line that holds an issue number's shape on purpose**, as test data for something that reads such text, says
+  `not-a-citation` in its own text. A linter's codes after `noqa:` are not read.
+- **A whole file of such text** is named in `citations-exempt.txt` at the repository's root, one path per line,
+  relative to the root, with `#` starting a comment; a path there that is not a committed file is refused, so the
+  list cannot outlive what it exempts.
+
+## What `check-commits` reads
+
+```
+porelo-release check-commits RANGE [--outside]
+porelo-release check-commits --event
+```
+
+The commits of a git range in the working directory, a repository's root: before a push over `origin/main..HEAD`,
+in a Build over the pushed range. In a workflow, `--event` takes the range and the origin from the event alone - the
+runner's `GITHUB_*` variables and the event file `GITHUB_EVENT_PATH`, which GitHub and Forgejo both write - so a
+workflow passes no field:
+
+- **A push** reads from its `before` to `GITHUB_SHA`; a push without `before` is refused. A tag reads its own commit
+  alone, `sha~1..sha`. A start the checkout does not hold is refused on `main`, which is never pushed over, and
+  elsewhere, a new branch or one pushed over, the range starts at `origin/main`.
+- **A pull request** reads from its base to its head. It comes from outside, held to `Signed-off-by:`, unless its head
+  lives in this repository and it is opened by an `OWNER` or `MEMBER`, by `github-actions[bot]`, or on a server other
+  than github.com, where only write access pushes a branch of the repository.
+- **Every other event** is refused, and so is a hash that is not a full commit hash: no field reaches git as an option.
+ In this repository's own build it runs as
+`./mvnw -B -s settings.xml -pl release exec:java@check-commits -Dcommits.range=<range>`, or `@check-commits-outside`.
+Each commit is held to the shared rule, and each fault is one line with the commit's short hash:
+
+- **A subject of at most 72 characters**, every character counted, `[skip ci]` among them.
+- **Below it, only a blank line and trailers** - `Assisted-by:` and `Signed-off-by:`, and on Porelo's own commits
+  `Porelo-Change-Id:` and `Porelo-Signs-Anew:`; any other line is a body and refused, `Co-authored-by:` among them,
+  since an agent never writes one.
+- **No issue number**, in the subject or in any trailer's value, told by its shape as `check-citations` tells it, or a
+  GitHub reference, `#<n>` among them. Nothing is read from the repository's files or over the network, so the check
+  answers alike with or without a `project.yml`.
+- **One `Porelo-Issue:` trailer per issue** the commit was made for, the key in any case, the reference GitHub's
+  `<owner>/<repository>#<number>`: `Porelo-Issue: octo-org/project#123`. It is the one place a number may stand, so the
+  number rule does not read it; one of another form is refused, naming the line.
+- **No closing keyword before an issue reference**, anywhere in the
+  message: `close`, `fix` or `resolve` in any of their forms, an optional colon, then `#<n>`, `GH-<n>`,
+  `<owner>/<repository>#<n>` or an issue's address, since a push must not close an issue whose Finished the person
+  sets. The bare word stays allowed: "Fix the pin".
+- **Nobody named as having asked for or made the change.** A heuristic: a match is refused, and a pass proves nothing.
+  It matches a party named - `operator`, `coordinator`, `Smith`, `Agent` and a capitalized name, an `@handle`, or the
+  commit's own author or committer name - and a phrase that gives credit, taken whole: "at X's word", "as X chose",
+  "asked by", "found by", "decided by", "reported by", "accepted by", "per" and a name, "X's review", "X's test". The
+  lists are in `Who`. Every trailer but `Signed-off-by:`, which names its author by design, is read for it too.
+- **With `--outside`**, for a pull request from outside, every commit also carries a `Signed-off-by:` naming its
+  author's address, the Developer Certificate of Origin. Without it a sign-off is neither asked for nor refused.
+  The pull-request step passes `--outside` unless the request comes from a branch of the repository itself and its
+  author is an `OWNER` or `MEMBER` there, or is `github-actions[bot]`. GitHub reports `MEMBER` only for a public
+  membership of the organization: a member whose membership is private is reported `CONTRIBUTOR` and checked as
+  from outside. On the host's forge, which names no author association at all, a pull request from a branch of the
+  repository itself is from inside: the step tells that forge by `github.server_url`, which is not
+  `https://github.com` there, and only a holder of write access pushes such a branch.
+
+Exempt, on a push and on a pull request from inside only, are the commits authored by `dependabot[bot]` or
+`github-actions[bot]`, and those GitHub committed in its web interface (committer `GitHub`), told by the author and
+committer the commit records, never by its message. With `--outside` no commit is exempt: anyone can record those
+names, so every commit is held to every rule. Exit 0 when no commit breaks the rule, an empty range among them; 1 when
+one does; 2 when git cannot be read, when the range starts with `-`, since git would read it as an
+option, or when the log splits into another number of commits than `git rev-list --count` gives for the range, as a
+message holding git's record and field separators would make it.
+
+No measurement is read from a commit's tree: a task's measurements are fields of its item in the tracker, and the
+starting value per repository and size is `velocity.seed` in the project's `project.yml`; the planner reads both, and
+`porelo-planner velocity median|p80 <size> --project <dir>` answers what a size took.
+
+## What `check-pushes` reads
+
+```
+porelo-release check-pushes --since HOURS
+```
+
+The pushes to `main` of the last HOURS, read from GitHub's repository activity
+(`GET /repos/{owner}/{repo}/activity`), each held to the shared rule by its own range, `before..after`, as
+`check-commits` holds a range. A commit made long before its push is read with that push, whatever its date; the push
+that made `main` is read up to its head. Activity of another branch is not read. The
+scheduled step *Main's pushes of the last day* runs it with `--since 26`, two hours over the schedule's day, against a
+checkout of every commit.
+
+It reads `GITHUB_REPOSITORY` and `GITHUB_TOKEN` from the environment, never from an argument, and sends the token to
+GitHub's API alone, and takes it out of any message it prints. It names each push it reads, with its range and time, then that range's result. Exit 0 when every
+push holds to the rule, a day without a push among them; 1 when a commit breaks it; 2 when the activity cannot be read,
+the token is missing, a push's range is not in the checkout, or a full page of 100 is still inside the window, since a
+second page is not followed. `GITHUB_API_URL` other than GitHub's own is refused with 2: another forge's activity is
+not read.
+
+## What `check-workflows` reads
+
+```
+porelo-release check-workflows [DIRECTORY, default .github/workflows]
+```
+
+Every `*.yml` and `*.yaml` file of the directory, each refused when it does not load as YAML, holds no mapping, names
+no trigger under `on` (or `true`, as YAML 1.1 reads a bare `on`) or no job under `jobs`: a workflow GitHub would not
+run. Exit 1 names each such file; 0 says how many were read.
+
+## What `check-actions` reads about permissions
+
+Besides the pins, `check-actions` reads each workflow's `permissions:`. A file under `.github/workflows` with a
+`jobs:` line is held to three rules:
+
+- **Its top says `permissions:`**: `read-all`, `{}`, or a map of `read` and `none` only. Without one, the token
+  gets the repository's default, which may be write.
+- **A job may write only what the check's list names for it**, by workflow file and job id. A write anywhere else
+  is refused, naming the file, the job, the permission and what the list allows there.
+- **`write-all` is refused everywhere.**
+
+The list is in the check (`CheckActions.WRITES`), the same for every repository:
+
+| Workflow file | Job | May write | Why |
+|---|---|---|---|
+| `delete-runs.yml` | `delete` | `actions` | deletes the repository's old runs |
+| `build.yml` | `build` | `actions` | cancels the legs of a commit that failed its unit tests |
+| `machines.yml` | `refresh` | `contents`, `pull-requests` | moves a pin on its own branch and opens the pull request |
+| `update.yml` | `update` | `contents`, `pull-requests` | the same, for an agent's pinned CLI |
+| `site.yml` | `publish` | `pages`, `id-token` | publishes the documentation site |
+| `build.yml` | `windows` | `id-token`, `attestations` | the interface's Windows job attests its ZIP |
+| `release.yml` | `publish` | `contents` | creates porelo-host's release with the runner's `gh` alone |
+| `site.yml`, `shared-rules.yml`, `workflows.yml`, `build.yml` | `prune` | `actions` | keeps only the newest entry of each cache, with the runner's `gh` alone |
+
+A job that needs a write not in it is a change to the list, with its reason, in `porelo-buildtools`.
+
+## What `check-actions` reads about checkouts
+
+Every `actions/checkout` step sets `persist-credentials: false` under its own `with:`; one without it, or with
+`true`, is refused, naming the workflow file, the line and the step. Otherwise the job's token stays in the
+checkout's `.git/config`, where every later step can read it. No step is excepted: a step that pushes with git
+hands the token to that one command from the environment, as `machines.yml` does, and a repository that cannot
+names it in the channel.
+
+## What `check-actions` reads about triggers
+
+A commit is built once: `main` by its push, a task's branch by its pull request. A workflow under
+`.github/workflows` that runs on `pull_request` and also on a `push` of every branch is refused, naming the file:
+a push without a branch filter, with `branches-ignore`, or with branches other than `main`. Under `push`, give
+`branches: [main]`, with `tags:` where a release is built from one; a push of tags alone builds no branch. A
+workflow on a schedule and on pull requests, as the Shared rules check runs, is not touched.
+
+## What `check-readmes` reads
+
+```
+porelo-release check-readmes [REPOSITORY ROOT, default .]
+```
+
+The reactor from the root `pom.xml` down, through every `<module>`, a profile's included, since a module only a
+profile builds is a module all the same. Each module directory must hold a `README.md`, and a module with submodules
+must link each of them in it - to its directory or to its `README.md`; a name in a code span is no link. Every fault is
+named; a root without a `pom.xml` is refused, never passed as an empty walk.
+
+## What `check-deploy` reads
+
+The log of the deploy a tag runs, run on every push with both of the publishing plugin's upload URLs at a port on the
+runner where nothing listens:
+
+```
+./mvnw -B -s settings.xml deploy -Pcentral-sonatype-release -Dgpg.skip -DskipTests \
+    -DcentralBaseUrl=http://127.0.0.1:9 -DcentralSnapshotsUrl=http://127.0.0.1:9/ > target/deploy-dry-run.log 2>&1
+porelo-release check-deploy target/deploy-dry-run.log
+```
+
+The upload failing against the dead port is expected. Refused, each named:
+
+- **a module deployed by `default-deploy`**: the release profile's publishing plugin did not reach it as an extension,
+  so the real deploy fails there with "repository element was not specified";
+- **a module where `injected-central-publishing` never ran**;
+- **an upload aimed at any host but the loopback address**: both URLs must be set, since a snapshot goes to
+  `centralSnapshotsUrl` and a release to `centralBaseUrl`, and a dry run must not be able to publish;
+- **a run offline**, where the plugin skips its goal and proves nothing.
+
+So a tag's deploy repeats what `main` already did, rather than being the first time the release profile meets the
+build.
+
+## What `check-snapshot-filter` reads
+
+A repository's snapshots come from Sonatype, and on a forge from its registry too, the newest winning. The registry of
+a host holds only what was built there and has not yet gone through the central forge. So that a private group's name
+never reaches Sonatype, Maven's remote repository filter asks it only of the groups named in
+`.mvn/rrf/groupId-central.sonatype.snapshots.txt`. With no file the filter asks everything, so the check refuses:
+
+- a `settings.xml` profile holding Sonatype's repository that does not activate on both the switch and that file;
+- a `.mvn/maven.config` without the switch and the filter's directory, written with `${session.rootDirectory}`: only
+  that file expands it, and a relative path or `.mvn/jvm.config` leaves the filter asking everything;
+- a missing filter file;
+- a `pom.xml` that reads Sonatype's snapshots itself, by that id or address, which no switch or file holds; deploying
+  there stays free;
+- a deploy step of `-P"$PORELO_DEPLOY_PROFILE"` not held to `main` and tags, by its job or by itself, since a task
+  branch's snapshot would become the newest for every build on the host.
+
+On a forge the registry is read with `PORELO_PACKAGES_READ_TOKEN`, which can only read, by the server
+`porelo-forge-snapshots`; only the step that deploys holds `PORELO_PUBLISHER_TOKEN`. A job on a forge that names no
+`MAVEN_SNAPSHOTS_URL` or holds no read token fails first, as Maven would only warn and read Sonatype alone.
+
+A repository whose `settings.xml` names no snapshot repository has nothing to hold. An empty filter file pins a
+repository to what the host built, while central's copy is newer than its own and not yet brought in.
+Central's copy won when the build's log says `Downloaded from central.sonatype.snapshots: …`, and
+`_remote.repositories` beside a jar in the local repository names where each came from. The remedy is to bring
+central's `main` into the host's through the usual pull and review: its Build deploys a newer snapshot, which wins
+again. Until then, `-Daether.remoteRepositoryFilter.groupId.basedir=<dir>`, a directory whose file for that repository
+is empty, asks central nothing and takes the host's snapshot.
+
+Every repository that reads Sonatype's snapshots holds this shape and runs `check-snapshot-filter .` in its Build,
+beside its other checks, as porelo-message-matrix and porelo-message-sluice do; its one listed group is
+`org.fuin.porelo`, which holds porelo-parent, these tools and Porelo's own artifacts.
+
+## What `check-releases` reads
+
+The effective pom Maven writes, taken on a release tag before the build:
+
+```
+./mvnw -B -s settings.xml help:effective-pom -Doutput=target/effective-pom.xml
+porelo-release check-releases target/effective-pom.xml --requires org.fuin.porelo:porelo-release
+```
+
+So what is checked is what Maven resolved: every property interpolated, an imported BOM's versions merged in, plugins
+and the dependencies they run with. A release depends only on releases, so every `-SNAPSHOT` it names is refused and
+named with where it was found - parent, dependency, managed dependency, plugin, a plugin's dependency, extension. The
+enforcer's rule for release dependencies does not look at a plugin's dependencies, and the Porelo tools are exactly
+those.
+
+- **The repository's own modules are outside the rule**: the same run builds them, and a repository whose Maven version
+  is never published (`0-SNAPSHOT`, where another file carries the package version) is not refused for it. The tag's
+  own version is checked where the release names its channel.
+- **A profile that is not active is read too**: the effective pom keeps its declarations, and a snapshot named there is
+  refused as well.
+- **Write the effective pom with the profiles the release build uses**: a module a profile adds - a `.deb` or `.rpm`
+  module under `dist` - is in the file only when the profile was active. A profile's module the file does not hold is
+  refused, naming the profile to add.
+- **`--requires GROUP:ARTIFACT`**, given once per artifact, refuses an effective pom that does not name it, and one that
+  names no artifact at all is refused always - so a file written from the wrong directory fails rather than passes.
+- **A published pom names no parent**: a module that opts in to Central - `skipPublishing` or `maven.deploy.skip`
+  `false`, on `central-publishing-maven-plugin` or `maven-deploy-plugin` where the module sets it there, as a BOM does
+  since its properties are published with it, else as the property - is refused unless `flatten-maven-plugin` flattens its pom in a mode that leaves the parent out (`oss`,
+  `ossrh`, `defaults`, `bom`) and no `pomElements` keeps it. A consumer then needs the module alone, and the root and
+  grouping modules stay unpublished.
+
+## What `prune-snapshots` deletes
+
+Every push to `main` of a repository that ships a package adds a snapshot to Artifactory's `porelo-dist-deb` and
+`porelo-dist-rpm`, and nothing else removes one. The workflow *Prune snapshot packages* runs `prune-snapshots` daily
+and deletes; started by hand and left unticked, it lists what would go and deletes nothing. It reads `JF_URL`, the platform's address, and
+`JF_ACCESS_TOKEN` from its environment; the address must be `https`, and the token goes to it alone, as a header.
+
+- **Which files:** `.deb` files for `amd64` or `all` under `pool/main/p/<name>/` whose `deb.distribution` is exactly
+  `snapshots`, and `.rpm` files under `porelo-dist-rpm/snapshots/`; no other file there, such as a bill. The Debian
+  packages of both channels share the pool, so a file the `releases` index lists is refused whatever its property says.
+  A run deletes nothing when it cannot read that index, when the index misses a release the pool holds, or when a
+  Debian file has no `deb.distribution`.
+- **Which go:** per repository and package name, the three newest versions as dpkg orders them stay however old, and so
+  do the three stored last, since an older naming such as `0.5.1-snapshot.92` sorts above `0.5.1~snapshot.93`; of the
+  others, a version goes when every file of it was stored more than 28 days before the run.
+- **First a probe:** a file put and deleted under `prune-probe/` of each repository, outside the pool and every
+  channel's folder. A token that cannot put or delete stops the run before anything is read, naming the probe left.
+- **Then the indexes:** after deleting, the run reads the `snapshots` Debian index and the RPM primary metadata until
+  neither lists a deleted file, counting an index that is gone as one that has not followed. Artifactory rewrites them
+  by itself, a few files at a time, so the run waits as long as each look finds fewer, and fails naming each file still
+  listed once an index has listed as many for two minutes. It never asks for a recalculation, so its token needs no
+  right beyond deleting.
+
+Exit 0 when done, 1 when a deletion failed or an index kept a deleted file, 2 when something could not be read, before
+any deletion.
+
+## What `check-linkage` reads
+
+The native binaries a package carries, each with `readelf -d -V -W`, against what the packages declare by hand:
+
+```
+porelo-release check-linkage --declare libc.so.6=GLIBC:2.34 --declare libz.so.1=ZLIB:1.2.2 \
+    --ceiling GLIBC=2.41 apps/app/target/porelo daemon/target/porelod
+```
+
+jdeb and the rpm plugin do not read a binary to find what it links against, so the floor is written in the packages
+and this holds it to the binaries. Refused, each named:
+
+- **a library a binary needs that no `--declare` names**;
+- **a symbol version above the declared floor**: installable, then not startable on a system at the floor;
+- **a declared floor above its `--ceiling`**, the oldest system supported, so dropping one is a decision;
+- **`readelf` output that names no library and is not a static binary's**, a `readelf` that failed.
+
+A statically linked binary, `static-pie` included, needs nothing and passes.
+
+**`--declared-only`** is for a package that derives its dependencies from its binaries, as one built with
+`dpkg-shlibdeps` does: a library no `--declare` names is left to the package, and only the declared ones are held to
+their floor and their ceiling. The interface's bundle links twenty libraries besides the C library; naming each by hand
+would undo the derivation, and its C library's floor is still the one thing a newer build host can raise unnoticed.
+
+## What `check-package-version` reads
+
+The newest `.deb` and `.rpm` of a name in a directory, with `dpkg-deb -f` and `rpm -qp`:
+
+```
+porelo-release check-package-version porelo-build-github 0.4.2-SNAPSHOT 7 target
+```
+
+Both must carry the project's version as the packaging promises: `0.4.2-SNAPSHOT` built as run 7 is
+`0.4.2~snapshot.7`, below its release and above the run before; a release is its own version. The rpm's release is
+`1`, so the two say the same. Refused, each named: a deb of another name or version, and an rpm whose name, version
+or release differs, such as the timestamp release the rpm plugin gives a snapshot unless told not to.
+
+## What `third-party-notices` writes
+
+A package with third-party code compiled into a native executable ships the licenses of that code. One file holds
+them, written from the jars of the runtime classpath, the build's CycloneDX bill and the JDK the executable is built
+with:
+
+```
+porelo-release third-party-notices target/classpath.txt target/bom.json "$JAVA_HOME" target/THIRD-PARTY-NOTICES \
+    --own 'org\.fuin\.porelo:porelo-planner.*'
+```
+
+The classpath is what `dependency:build-classpath -DincludeScope=runtime` writes, after `package`, so the reactor's
+modules are jars; `--own` leaves out the project's own modules by `groupId:artifactId`.
+
+- **Each jar is one section, headed by its coordinates**: from the `pom.properties` its file is named after,
+  `<artifact>-<version>.jar` or `<artifact>-<version>-<classifier>.jar` with a classifier that begins with a letter
+  and is not `SNAPSHOT`; otherwise - a fat jar, or one Gradle built without, as Spring Boot's - from the bill entry
+  that carries its SHA-256. A classifier heads the section too, as the bill's purl names it, so netty's
+  `linux-x86_64` and `linux-aarch_64` jars are two sections, each held to its own hash.
+- **A section holds the standard text of every license and exception the jar's bill entry names**, the effective
+  POM's, a parent's included, and in full every file of the jar named for a license, notice or copying (`LICENSE.txt`,
+  `NOTICE`, `LICENSES.txt`, `LICENSE-notice.md`, `FastDoubleParser-LICENSE`) and every file under a `license` or `licenses` directory,
+  anywhere in the jar: that is where a jar names the licenses of what it embeds, such as jackson-core's
+  FastDoubleParser or plexus-utils' Extreme! Lab code. A class, a source, a properties file or an image is never read.
+  `A OR B` and `A AND B` give every text named, in any case; `A WITH exception` gives the license and the exception.
+  The standard texts are pinned in `porelo-release`, taken unchanged from one tag of the SPDX license list, and
+  GPL-3.0-or-later's from gnu.org's `gpl-3.0.txt` and LGPL-3.0's from its `lgpl-3.0.txt`, as `licenses/SOURCE.txt`
+  names; a test holds each to its SHA-256. LGPL-3.0-or-later gives the LGPL-3.0 and the GPL-3.0 text, whose
+  permissions it adds to. A license named exactly `Bouncy Castle Licence` with the URL
+  `https://www.bouncycastle.org/licence.html` reads as MIT; any other name or URL is refused as unknown. A license the
+  set lacks is added there.
+- **The runtime is one more section**: the JDK's own license files and its whole `legal/` directory. Which of its
+  modules an image reaches no build output says, and every one is never less than the image needs.
+- **A text that stood once is named, not repeated**, and the same input gives the same bytes. The file is readable by
+  everyone where the file system has POSIX permissions, and elsewhere, as on Windows, keeps the access its directory
+  gives.
+
+Refused, each named, and nothing written: a jar the bill has no entry for, one whose SHA-256 differs from the bill's,
+one jar twice on the classpath, a bill naming one component twice differently, a classes directory instead of a jar,
+a jar whose bill entry names no license, a license or an exception the pinned set lacks, or a license by its URL
+alone, and a GPL-3.0 component that `porelo-stories` reaches in the bill's dependencies: the library is LGPL so that
+others may link it.
+
+A package ships the file as `/usr/share/doc/<package>/THIRD-PARTY-NOTICES`, named in the Debian `copyright` file, and
+as `%license` in the rpm.
+
+## Release plans
+
+`porelo-release` had a `plan` command that rendered and checked release plans. The release plans were dropped
+for the stories, and the command was removed with them; `porelo-release plan` now answers as an unknown command.
+
+The release module runs on the JVM, with no native image build or FFM check.
