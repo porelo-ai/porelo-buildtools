@@ -218,7 +218,7 @@ public final class Main {
             }
         }
 
-        if (mine && from == null && tookThePool(env)) {
+        if (mine && from == null && LocalPool.tookThePool(env)) {
             // A job told the pool and given no provider token rented nothing it could delete.
             System.out.println(
                     "deleted 0 of this run's servers: it took the host's pool ("
@@ -235,18 +235,12 @@ public final class Main {
                 // 'either' while the code meant 'both'.
                 if (from != null) {
                     // The run id a lease wrote down, for the case its own could not be derived
-                    // again. Reading the file rather than taking an id on the command line: the
-                    // caller then has one thing to pass between two steps instead of five.
-                    final java.util.Properties leased = new java.util.Properties();
-                    try (var in = java.nio.file.Files.newInputStream(java.nio.file.Path.of(from))) {
-                        leased.load(in);
-                    }
-                    final String run = leased.getProperty("run");
-                    if (run == null || run.isBlank()) {
-                        complain.accept(
-                                from
-                                        + " names no run, so there is nothing to match on."
-                                        + " It should have been written by 'lease --write'.");
+                    // again: the caller has one thing to pass between two steps instead of five.
+                    final String run;
+                    try {
+                        run = Machines.leasedRun(java.nio.file.Path.of(from));
+                    } catch (IllegalArgumentException ex) {
+                        complain.accept(ex.getMessage());
                         return 2;
                     }
                     System.out.println(
@@ -324,37 +318,25 @@ public final class Main {
                     "snapshot needs --kind amd64-snapshot; reusable kinds cannot supply a boot image.");
             return 2;
         }
-        final Kind wanted = Kind.AMD64_SNAPSHOT;
         final Credential credential = credential(env, key);
-        // The toolchain comes with this tooling, so a snapshot has it whether or not a checkout
-        // proves it.
-        final String musl = Snapshots.muslInstaller();
-        final java.nio.file.Path archive =
-                repo == null ? null : archiveOf(java.nio.file.Path.of(repo));
         try (Machines machines = open.get().forJobsOf(limit)) {
-            // Asked before anything is rented: a snapshot already made from what this one would be
-            // made from is the image a leg boots, and building it again only bills.
-            final String inputs = Snapshots.inputs(os);
-            if (unlessCurrent && Snapshots.current(machines, os, inputs)) {
+            // Explicit legacy types retain their disk choice for callers that have not migrated.
+            final Snapshots.Renewal renewal =
+                    Snapshots.renew(
+                            machines,
+                            os,
+                            type == null ? List.of() : List.of(type),
+                            credential,
+                            repo == null ? null : java.nio.file.Path.of(repo),
+                            unlessCurrent);
+            if (!renewal.built()) {
                 System.out.println(
                         "the newest "
                                 + os
                                 + " snapshot was made from these inputs ("
-                                + inputs
+                                + renewal.inputs()
                                 + "), so none is built");
-                return 0;
             }
-            // Explicit legacy types retain their disk choice for callers that have not migrated.
-            final long taken =
-                    Snapshots.build(
-                            machines,
-                            os,
-                            wanted,
-                            type == null ? List.of() : List.of(type),
-                            credential,
-                            archive,
-                            musl);
-            machines.pruneSnapshots(os, taken);
         }
         return 0;
     }
@@ -514,12 +496,6 @@ public final class Main {
             leg.run(machines, options, credential(env, key));
         }
         return 0;
-    }
-
-    private static boolean tookThePool(Map<String, String> env) {
-        final String pool = env.get(POOL);
-        final String token = environment(env, API_TOKEN, OLD_API_TOKEN);
-        return pool != null && !pool.isBlank() && (token == null || token.isBlank());
     }
 
     static String apiToken(Map<String, String> env) {
@@ -975,36 +951,6 @@ public final class Main {
             throw new IllegalArgumentException("option " + args[at - 1] + " needs a value");
         }
         return args[at];
-    }
-
-    /**
-     * Returns a tar of what is checked out.
-     *
-     * <p>{@code git archive} of the working tree rather than a clone: it sends exactly what is
-     * here, which is what somebody testing a change needs.
-     *
-     * @param root The repository.
-     * @return A temporary tar, which the caller may leave for the system to clean up.
-     * @throws IOException If it cannot be made.
-     */
-    private static java.nio.file.Path archiveOf(java.nio.file.Path root) throws IOException {
-        final java.nio.file.Path archive =
-                java.nio.file.Files.createTempFile("porelo-tree", ".tar");
-        final Process tar =
-                new ProcessBuilder("git", "archive", "--format=tar", "HEAD")
-                        .directory(root.toFile())
-                        .redirectOutput(archive.toFile())
-                        .redirectError(ProcessBuilder.Redirect.INHERIT)
-                        .start();
-        try {
-            if (tar.waitFor() != 0) {
-                throw new IOException("could not archive the working tree at " + root);
-            }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted archiving the working tree", ex);
-        }
-        return archive;
     }
 
     /**

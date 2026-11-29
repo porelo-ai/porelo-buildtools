@@ -67,6 +67,29 @@ public interface Machines extends AutoCloseable {
     }
 
     /**
+     * Reads the run a lease file names, for a cleanup whose own run id could not be derived again.
+     *
+     * @param leaseFile The file {@code lease --write} wrote.
+     * @return The run.
+     * @throws IllegalArgumentException If the file names no run, so there is nothing to match on.
+     * @throws IOException If the file cannot be read.
+     */
+    static String leasedRun(java.nio.file.Path leaseFile) throws IOException {
+        final java.util.Properties leased = new java.util.Properties();
+        try (var in = java.nio.file.Files.newInputStream(leaseFile)) {
+            leased.load(in);
+        }
+        final String run = leased.getProperty("run");
+        if (run == null || run.isBlank()) {
+            throw new IllegalArgumentException(
+                    leaseFile
+                            + " names no run, so there is nothing to match on."
+                            + " It should have been written by 'lease --write'.");
+        }
+        return run;
+    }
+
+    /**
      * Sweeps machines past their expiry.
      *
      * @param includingInUse Whether to include machines still in use.

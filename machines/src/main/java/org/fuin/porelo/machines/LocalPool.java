@@ -49,6 +49,21 @@ public final class LocalPool implements Machines {
     /** Where each VM says how far an account's reset is: {@code resetting}, then {@code ready}. */
     static final String STATE = "/var/lib/porelo-pool/";
 
+    /**
+     * Tells whether a job took the host's pool and holds no provider token, so it rented nothing a
+     * cleanup of its own could delete.
+     *
+     * @param env The job's environment.
+     * @return Whether it did.
+     */
+    static boolean tookThePool(java.util.Map<String, String> env) {
+        final @Nullable String pool = env.get(Main.POOL);
+        final @Nullable String current = env.get(Main.API_TOKEN);
+        final @Nullable String token =
+                current != null && !current.isBlank() ? current : env.get(Main.OLD_API_TOKEN);
+        return pool != null && !pool.isBlank() && (token == null || token.isBlank());
+    }
+
     /** Runs one command as a run account on its VM. */
     @FunctionalInterface
     public interface AsAccount {

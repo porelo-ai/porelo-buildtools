@@ -29,6 +29,135 @@ import org.jspecify.annotations.Nullable;
  */
 public final class Snapshots {
 
+    /**
+     * What a renewal did.
+     *
+     * @param built Whether a snapshot was built, and the older ones pruned.
+     * @param inputs What it was judged by, as {@link #inputs(String)} names it.
+     */
+    record Renewal(boolean built, String inputs) {}
+
+    /** Builds one snapshot, as the build this class runs does; tests record instead of renting. */
+    @FunctionalInterface
+    interface Builder {
+
+        /**
+         * Builds it.
+         *
+         * @param machines Where the machine comes from.
+         * @param os The system.
+         * @param kind The kind of machine.
+         * @param types Providers to ask instead of the kind's own.
+         * @param credential The login key.
+         * @param archive The tree to build once, or {@code null}.
+         * @param musl The musl installer.
+         * @return The image's id.
+         * @throws IOException If a step failed.
+         */
+        long build(
+                Machines machines,
+                String os,
+                Kind kind,
+                List<String> types,
+                Credential credential,
+                java.nio.file.@Nullable Path archive,
+                String musl)
+                throws IOException;
+    }
+
+    /**
+     * Makes the newest snapshot of a system current: when asked to keep a current one, nothing is
+     * rented if the newest was made from these inputs; otherwise one is built and the older ones
+     * are pruned, keeping it.
+     *
+     * @param machines Where the machine comes from.
+     * @param os The system.
+     * @param types Providers to ask instead of the kind's own.
+     * @param credential The login key.
+     * @param repo The working tree to build once, or {@code null}.
+     * @param unlessCurrent Whether a current snapshot is kept.
+     * @return What was done.
+     * @throws IOException If a step failed.
+     */
+    static Renewal renew(
+            Machines machines,
+            String os,
+            List<String> types,
+            Credential credential,
+            java.nio.file.@Nullable Path repo,
+            boolean unlessCurrent)
+            throws IOException {
+        return renew(machines, os, types, credential, repo, unlessCurrent, Snapshots::build);
+    }
+
+    /**
+     * Makes the newest snapshot current with the given builder.
+     *
+     * @param machines Where the machine comes from.
+     * @param os The system.
+     * @param types Providers to ask instead of the kind's own.
+     * @param credential The login key.
+     * @param repo The working tree to build once, or {@code null}.
+     * @param unlessCurrent Whether a current snapshot is kept.
+     * @param builder What builds one.
+     * @return What was done.
+     * @throws IOException If a step failed.
+     */
+    static Renewal renew(
+            Machines machines,
+            String os,
+            List<String> types,
+            Credential credential,
+            java.nio.file.@Nullable Path repo,
+            boolean unlessCurrent,
+            Builder builder)
+            throws IOException {
+        // The toolchain comes with this tooling, so a snapshot has it whether or not a checkout
+        // proves it.
+        final String musl = muslInstaller();
+        final java.nio.file.Path archive = repo == null ? null : archiveOf(repo);
+        // Asked before anything is rented: a snapshot already made from what this one would be
+        // made from is the image a leg boots, and building it again only bills.
+        final String inputs = inputs(os);
+        if (unlessCurrent && current(machines, os, inputs)) {
+            return new Renewal(false, inputs);
+        }
+        final long taken =
+                builder.build(machines, os, Kind.AMD64_SNAPSHOT, types, credential, archive, musl);
+        machines.pruneSnapshots(os, taken);
+        return new Renewal(true, inputs);
+    }
+
+    /**
+     * Returns a tar of what is checked out.
+     *
+     * <p>{@code git archive} of the working tree rather than a clone: it sends exactly what is
+     * here, which is what somebody testing a change needs.
+     *
+     * @param root The repository.
+     * @return A temporary tar, which the caller may leave for the system to clean up.
+     * @throws IOException If it cannot be made.
+     */
+    private static java.nio.file.Path archiveOf(java.nio.file.Path root) throws IOException {
+        final java.nio.file.Path archive =
+                java.nio.file.Files.createTempFile("porelo-tree", ".tar");
+        final Process tar =
+                new ProcessBuilder("git", "archive", "--format=tar", "HEAD")
+                        .directory(root.toFile())
+                        .redirectOutput(archive.toFile())
+                        .redirectError(ProcessBuilder.Redirect.INHERIT)
+                        .start();
+        try {
+            if (tar.waitFor() != 0) {
+                throw new IOException("could not archive the working tree at " + root);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted archiving the working tree", ex);
+        }
+        return archive;
+    }
+
     /** Which stock image each operating system starts from. */
     private static final Map<String, String> STOCK =
             Map.of(
