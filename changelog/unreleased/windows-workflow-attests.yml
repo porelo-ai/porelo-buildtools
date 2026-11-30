@@ -1,2 +1,2 @@
-title: "`check-actions` lets job `windows` of `windows.yml` write `id-token` and `attestations`, so a Windows workflow apart from the Build attests the Windows packages it built."
+title: "`check-actions` lets job `windows` of `windows.yml` write `id-token` and `attestations` in place of the Build's job `windows`, since the Windows packages are built and attested by a workflow apart from the Build."
 type: changed

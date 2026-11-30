@@ -226,7 +226,6 @@ The list is in the check (`CheckActions.WRITES`), the same for every repository:
 | `machines.yml` | `refresh` | `contents`, `pull-requests` | moves a pin on its own branch and opens the pull request |
 | `update.yml` | `update` | `contents`, `pull-requests` | the same, for an agent's pinned CLI |
 | `site.yml` | `publish` | `pages`, `id-token` | publishes the documentation site |
-| `build.yml` | `windows` | `id-token`, `attestations` | the interface's Windows job attests its ZIP |
 | `windows.yml` | `windows` | `id-token`, `attestations` | the Windows workflow's job attests the Windows packages it built |
 | `release.yml` | `publish` | `contents` | creates porelo-host's release with the runner's `gh` alone |
 | `site.yml`, `shared-rules.yml`, `workflows.yml`, `build.yml` | `prune` | `actions` | keeps only the newest entry of each cache, with the runner's `gh` alone |

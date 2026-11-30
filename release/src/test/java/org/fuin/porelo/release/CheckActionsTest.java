@@ -1482,9 +1482,9 @@ class CheckActionsTest {
     }
 
     @Test
-    void acceptsTheAttestationInTheBuildsWindowsJobOnly() throws IOException {
+    void acceptsTheAttestationInTheWindowsWorkflowsJobOnly() throws IOException {
         named(
-                "build.yml",
+                "windows.yml",
                 "on: push\npermissions:\n  contents: read\njobs:\n  windows:\n    permissions:\n"
                         + "      contents: read\n      id-token: write\n      attestations: write\n    runs-on: windows-latest\n"
                         + STEP
