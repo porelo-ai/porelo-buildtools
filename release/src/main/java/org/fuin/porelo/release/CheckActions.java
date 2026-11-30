@@ -117,7 +117,11 @@ final class CheckActions {
                     // The Build's Windows job attests that the interface's ZIP was built here, by
                     // this workflow.
                     java.util.Map.entry(
-                            "build.yml/windows", java.util.Set.of("id-token", "attestations")));
+                            "build.yml/windows", java.util.Set.of("id-token", "attestations")),
+                    // The Windows workflow's job attests that the Windows packages it built were
+                    // built here, by this workflow.
+                    java.util.Map.entry(
+                            "windows.yml/windows", java.util.Set.of("id-token", "attestations")));
 
     /** A name a program reads changes what runs, and no list of such names is complete. */
     private static final Map<String, Set<String>> NO_FETCHED_CODE =
