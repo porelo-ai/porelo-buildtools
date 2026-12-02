@@ -7,7 +7,7 @@ import java.util.Optional;
 
 /**
  * The one rule by which every pinned download is tried again: the GraalVM here, and shfmt, the
- * wrapper's Maven and the like in {@code .github/actions/pinned-jdk/pinned.sh}, and
+ * wrapper's Maven and the like in {@code .github/actions/porelo-fetch/pinned.sh}, and
  * porelo-release's uploads to Artifactory, which follows the same numbers and is held to them by a
  * test.
  *
@@ -51,6 +51,15 @@ public final class PinnedRetry {
      * first time included.
      */
     public static final int FIRST_SOURCE_ATTEMPTS = 3;
+
+    /** How long one attempt may take at most. */
+    public static final Duration ATTEMPT = Duration.ofMinutes(10);
+
+    /** The bytes a second below which a transfer counts as stalled. */
+    public static final int STALL_BYTES = 1024;
+
+    /** How long a transfer may stay below {@link #STALL_BYTES} a second before it is ended. */
+    public static final Duration STALL = Duration.ofSeconds(60);
 
     private PinnedRetry() {
         throw new UnsupportedOperationException("Utility class");

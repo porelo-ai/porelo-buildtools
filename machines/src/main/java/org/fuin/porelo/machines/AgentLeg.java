@@ -28,6 +28,10 @@ import org.jspecify.annotations.Nullable;
  */
 public final class AgentLeg {
 
+    /** The digest of the key Porelo's packages are signed with, as Artifactory serves it. */
+    static final String KEY_SHA256 =
+            "e6e1f9f0bfd76a816d12560937377926f5bfe3b48b58125337f8266915f2c280";
+
     /** Which stock image each operating system starts from: no snapshot, this installs its own. */
     private static final Map<String, String> IMAGES =
             Map.of("ubuntu", "ubuntu-26.04", "fedora", "fedora-44");
@@ -798,7 +802,9 @@ public final class AgentLeg {
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq ca-certificates curl gnupg podman
-            curl -fsSL @KEY@ | gpg --dearmor > /usr/share/keyrings/porelo.gpg
+            @PINNED@
+            bash -c '. /root/porelo-pinned.sh && pinned_fetch "$@"' fetch @KEY@ @KEY_SHA256@ /root/porelo-key.asc
+            gpg --dearmor < /root/porelo-key.asc > /usr/share/keyrings/porelo.gpg
             echo "deb [signed-by=/usr/share/keyrings/porelo.gpg] @BASE@/porelo-dist-deb @CHANNEL@ main" \\
                 > /etc/apt/sources.list.d/porelo.list
             apt-get update
@@ -811,9 +817,11 @@ public final class AgentLeg {
             """
                 .replace("@ALWAYS@", String.join(" ", ALWAYS))
                 .replace("@KEY@", artifactory + "/api/security/keypair/porelo-packages/public")
+                .replace("@KEY_SHA256@", KEY_SHA256)
                 .replace("@BASE@", artifactory)
                 .replace("@CHANNEL@", channel)
-                .replace("@PACKAGE@", installs);
+                .replace("@PACKAGE@", installs)
+                .replace("@PINNED@", Snapshots.pinnedRule());
     }
 
     private static void run(Lease lease, String command) throws IOException {

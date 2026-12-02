@@ -97,13 +97,10 @@
                 </includes>
                 <targetPath>org/fuin/porelo/release</targetPath>
             </resource>
-            <!-- The rule for pinned downloads, which every repository's pinned-jdk action copies unchanged. -->
+            <!-- The shared scripts and lists for fetching, which every repository copies unchanged. -->
             <resource>
-                <directory>${project.basedir}/../.github/actions/pinned-jdk</directory>
-                <includes>
-                    <include>pinned.sh</include>
-                </includes>
-                <targetPath>org/fuin/porelo/release</targetPath>
+                <directory>${project.basedir}/../.github/actions/porelo-fetch</directory>
+                <targetPath>org/fuin/porelo/release/porelo-fetch</targetPath>
             </resource>
         </resources>
         <plugins>

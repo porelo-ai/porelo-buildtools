@@ -156,7 +156,7 @@
             </resource>
             <!-- The rule for pinned downloads, which the musl installer runs with where this repository is not. -->
             <resource>
-                <directory>../.github/actions/pinned-jdk</directory>
+                <directory>../.github/actions/porelo-fetch</directory>
                 <targetPath>org/fuin/porelo/machines</targetPath>
                 <filtering>false</filtering>
                 <includes>

@@ -1,0 +1,2 @@
+title: "One attempt of a pinned download ends when less than 1 KiB/s comes for 60 s or after 10 minutes, in `pinned.sh` and in `porelo-machines`; `pinned_retry` ends each attempt of its command, a program or a function, after `--attempt` seconds with all it started; `pinned.sh` lies in `.github/actions/porelo-fetch` with the shared mirror lists, and `check-shared` holds that whole folder where a repository has it."
+type: changed

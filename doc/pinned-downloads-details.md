@@ -93,19 +93,25 @@ When a file must be fetched:
   timed out or broke off. A 4xx, a refused certificate, a full disk and a wrong digest are not asked again at the same
   source.
 - **A command whose failure does not say why**, such as the wrapper's Maven, is run again on any failure by the same
-  pauses and deadline. It runs in a subshell under `set -e`, so a function given stops at its first failing command,
-  as long as `pinned_retry` is a statement of its own and not a condition.
+  pauses and deadline. It runs in a shell of its own under `set -e`, so a function given stops at its first failing
+  command, also when `pinned_retry` is a condition.
+- **One attempt ends** when no connection stands after 30 s, when less than 1 KiB/s comes for 60 s, or after 10 min, so a
+  host that accepts and never answers costs an attempt, not the job's timeout. `PinnedRetry.ATTEMPT`, `STALL_BYTES` and
+  `STALL` are the numbers in Java.
+- **A command that outlasts its attempt** is ended, then killed with its whole process group: a process left behind that
+  holds the step's output open would keep the job waiting.
 
 ### Where the rule is held
 
 - in Java, in `PinnedRetry` of the module `porelo-pinned-rule`, which porelo-machines and porelo-release use;
-- in shell, in `.github/actions/pinned-jdk/pinned.sh`.
+- in shell, in `.github/actions/porelo-fetch/pinned.sh`.
 
 A test holds the two to the same numbers. A script that fetches something pinned sources `pinned.sh` (bash) and calls:
 
 - `pinned_fetch <url> <sha256> <file>`: keeps a file already in place that matches, fetches it otherwise, over HTTPS
   only;
-- `pinned_retry <what> <command>...`: for a fetch it does not make itself, such as the wrapper's Maven.
+- `pinned_retry [--attempt <seconds>] <what> <command>...`: for a fetch it does not make itself, such as the wrapper's
+  Maven.
 
 What the two say goes to standard error, so it reaches the log when the command's own output is discarded.
 
@@ -196,9 +202,10 @@ stopped while the rule still waits.
 
 ## The action in a repository
 
-The `pinned-jdk` action has no single source. Each repository holds its own copy, beside it `pinned.sh` copied
-unchanged from porelo-buildtools. `check-shared` refuses a `pinned.sh` that differs from the one the porelo-release it
-runs carries, whether the call names it or not.
+The `pinned-jdk` action has no single source. Each repository holds its own copy, and beside it the folder
+`.github/actions/porelo-fetch`, copied whole and unchanged from porelo-buildtools: the rule and, in `mirrors/`, the
+lists of distribution mirrors. Where a repository holds the folder, `check-shared` refuses one that differs from the one
+the porelo-release it runs carries, misses a file or holds another, whether the call names it or not.
 
 How to move a repository's copy, and what varies between copies, is on the
 [user page](pinned-downloads.md#move-a-repositorys-pinned-jdk-action).

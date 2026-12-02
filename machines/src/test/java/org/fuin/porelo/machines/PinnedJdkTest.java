@@ -1050,6 +1050,100 @@ class PinnedJdkTest {
                 .isInstanceOf(PinnedJdk.Unavailable.class);
     }
 
+    private static final PinnedJdk.Limits SHORT =
+            new PinnedJdk.Limits(Duration.ofSeconds(20), 1024, Duration.ofSeconds(1));
+
+    // Prevents a host that accepts and never answers, or stops in the middle, from holding an
+    // attempt until the job's timeout.
+    @Tag("integration")
+    @Test
+    void endsATransferThatStalls() throws IOException {
+        final HttpServer server = server();
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+        server.createContext("/never", exchange -> await(done));
+        server.createContext(
+                "/half",
+                exchange -> {
+                    exchange.sendResponseHeaders(200, 100_000);
+                    exchange.getResponseBody().write(new byte[4096]);
+                    exchange.getResponseBody().flush();
+                    await(done);
+                });
+        server.start();
+        try {
+            for (final String path : List.of("/never", "/half")) {
+                final long start = System.nanoTime();
+                assertThatThrownBy(() -> limited(server, path, SHORT))
+                        .as(path)
+                        .isInstanceOf(PinnedJdk.Unavailable.class);
+                assertThat(Duration.ofNanos(System.nanoTime() - start))
+                        .as(path)
+                        .isLessThan(Duration.ofSeconds(10));
+            }
+        } finally {
+            done.countDown();
+            server.stop(0);
+        }
+    }
+
+    // Prevents a host that trickles just fast enough from holding an attempt past its end.
+    @Tag("integration")
+    @Test
+    void endsATransferThatTakesLongerThanAnAttempt() throws IOException {
+        final HttpServer server = server();
+        server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        server.createContext(
+                "/trickle",
+                exchange -> {
+                    exchange.sendResponseHeaders(200, 0);
+                    try {
+                        while (!done.await(20, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                            exchange.getResponseBody().write(new byte[1024]);
+                            exchange.getResponseBody().flush();
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+        server.start();
+        try {
+            assertThatThrownBy(
+                            () ->
+                                    limited(
+                                            server,
+                                            "/trickle",
+                                            new PinnedJdk.Limits(
+                                                    Duration.ofSeconds(3),
+                                                    1024,
+                                                    Duration.ofSeconds(1))))
+                    .isInstanceOf(PinnedJdk.Unavailable.class)
+                    .hasMessageContaining("took longer than 3 s");
+        } finally {
+            done.countDown();
+            server.stop(0);
+        }
+    }
+
+    private static void limited(HttpServer server, String path, PinnedJdk.Limits limits)
+            throws IOException {
+        PinnedJdk.fetch(
+                PinnedJdk.client(),
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + path),
+                null,
+                new ByteArrayOutputStream(),
+                limits);
+    }
+
+    private static void await(java.util.concurrent.CountDownLatch done) {
+        try {
+            done.await();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     @Tag("integration")
     @Test
     void takesABodyThatBreaksOffAsUnavailable() throws IOException {

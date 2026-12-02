@@ -17,14 +17,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Tests for {@link PinnedRetry} and its shell twin {@code .github/actions/pinned-jdk/pinned.sh}:
+ * Tests for {@link PinnedRetry} and its shell twin {@code .github/actions/porelo-fetch/pinned.sh}:
  * one rule for every pinned download.
  */
 @Tag("documents")
 @Tag("integration")
 class PinnedRetryTest {
 
-    private static final Path SCRIPT = Path.of("../.github/actions/pinned-jdk/pinned.sh");
+    private static final Path SCRIPT = Path.of("../.github/actions/porelo-fetch/pinned.sh");
 
     @TempDir Path dir;
 
@@ -39,6 +39,8 @@ class PinnedRetryTest {
         expected.add("first " + PinnedRetry.FIRST_SOURCE.toSeconds());
         expected.add("first attempts " + PinnedRetry.FIRST_SOURCE_ATTEMPTS);
         expected.add("mirror " + PinnedJdk.MIRROR);
+        expected.add("attempt " + PinnedRetry.ATTEMPT.toSeconds());
+        expected.add("stall " + PinnedRetry.STALL_BYTES + " " + PinnedRetry.STALL.toSeconds());
 
         final Ran ran =
                 shell(
@@ -46,7 +48,8 @@ class PinnedRetryTest {
                                 + " echo \"attempts $pinned_attempts\";"
                                 + " echo \"first $pinned_first_deadline\";"
                                 + " echo \"first attempts $pinned_first_attempts\";"
-                                + " echo \"mirror $pinned_mirror\"",
+                                + " echo \"mirror $pinned_mirror\"; echo \"attempt $pinned_attempt\";"
+                                + " echo \"stall $pinned_stall_bytes $pinned_stall\"",
                         "exit 99");
 
         assertThat(ran.out().lines()).containsExactlyElementsOf(expected);
@@ -364,6 +367,155 @@ class PinnedRetryTest {
         assertThat(ran.out())
                 .contains("the wrapper failed (exit 1) on attempt 1 of 8")
                 .contains("slept 15");
+    }
+
+    // Prevents one hanging command from holding a job until its timeout: a program and a function
+    // alike are ended with what they started, and tried again.
+    @Test
+    void theShellEndsACommandThatHangsAtItsAttempt() throws IOException, InterruptedException {
+        for (final String hanging :
+                List.of(
+                        "tail -f /dev/null",
+                        "piped",
+                        "sh -c 'trap \"\" TERM; tail -f /dev/null'")) {
+            final Path count = dir.resolve("count-" + hanging.length());
+            final Ran ran =
+                    shell(
+                            "timeout() { if [ \"$1\" = -k ]; then shift 2; fi; command timeout -k 1 \"$@\"; };"
+                                    + " piped() { echo run >> "
+                                    + count
+                                    + "; printf secret | tail -f - /dev/null; };"
+                                    + " pinned_pause() { [ \"$1\" -lt 2 ] && echo 15; };"
+                                    + " pinned_retry --attempt 1 hangs "
+                                    + hanging,
+                            "exit 99");
+
+            assertThat(ran.exit()).as(hanging + ": " + ran.out()).isEqualTo(1);
+            assertThat(ran.out())
+                    .as(hanging)
+                    .contains("hangs failed (exit")
+                    .contains("ended after 1 s or killed) on attempt 1 of 8")
+                    .contains("given up after 2 of at most 8 attempts");
+            if ("piped".equals(hanging)) {
+                assertThat(Files.readAllLines(count)).as("the function ran anew").hasSize(2);
+            }
+        }
+    }
+
+    @Test
+    void theShellRefusesAnAttemptThatIsNoNumberOfSeconds()
+            throws IOException, InterruptedException {
+        final Ran ran = shell("pinned_retry --attempt soon what echo ran", "exit 99");
+
+        assertThat(ran.exit()).as(ran.out()).isEqualTo(1);
+        assertThat(ran.out()).contains("--attempt takes whole seconds").doesNotContain("\nran");
+    }
+
+    // Prevents a host that accepts and never answers, or stops in the middle, from holding a fetch
+    // for the whole attempt: the real curl against a local listener, its limit shortened.
+    @Test
+    void theShellEndsATransferThatStalls() throws Exception {
+        final Path store = dir.resolve("store.p12");
+        final Path pem = dir.resolve("ca.pem");
+        final String keytool = Path.of(System.getProperty("java.home"), "bin/keytool").toString();
+        tool(
+                keytool,
+                "-genkeypair",
+                "-alias",
+                "a",
+                "-keyalg",
+                "RSA",
+                "-dname",
+                "CN=localhost",
+                "-ext",
+                "san=dns:localhost,ip:127.0.0.1",
+                "-keystore",
+                store.toString(),
+                "-storetype",
+                "PKCS12",
+                "-storepass",
+                "changeit",
+                "-keypass",
+                "changeit");
+        tool(
+                keytool,
+                "-exportcert",
+                "-rfc",
+                "-alias",
+                "a",
+                "-keystore",
+                store.toString(),
+                "-storepass",
+                "changeit",
+                "-file",
+                pem.toString());
+        final java.security.KeyStore keys =
+                java.security.KeyStore.getInstance(store.toFile(), "changeit".toCharArray());
+        final var managers = javax.net.ssl.KeyManagerFactory.getInstance("SunX509");
+        managers.init(keys, "changeit".toCharArray());
+        final var tls = javax.net.ssl.SSLContext.getInstance("TLS");
+        tls.init(managers.getKeyManagers(), null, null);
+        try (var listener =
+                (javax.net.ssl.SSLServerSocket)
+                        tls.getServerSocketFactory()
+                                .createServerSocket(
+                                        0, 5, java.net.InetAddress.getLoopbackAddress())) {
+            final List<java.net.Socket> held =
+                    java.util.Collections.synchronizedList(new ArrayList<>());
+            Thread.ofVirtual()
+                    .start(
+                            () -> {
+                                try {
+                                    while (true) {
+                                        final java.net.Socket socket = listener.accept();
+                                        held.add(socket);
+                                        // The second connection gets an answer that stops in its
+                                        // middle.
+                                        if (held.size() > 1) {
+                                            socket.getInputStream().read(new byte[4096]);
+                                            socket.getOutputStream()
+                                                    .write(
+                                                            "HTTP/1.1 200 OK\r\nContent-Length: 9999\r\n\r\nhalf"
+                                                                    .getBytes(
+                                                                            StandardCharsets
+                                                                                    .US_ASCII));
+                                            socket.getOutputStream().flush();
+                                        } else {
+                                            ((javax.net.ssl.SSLSocket) socket).startHandshake();
+                                        }
+                                    }
+                                } catch (IOException ex) {
+                                    // The listener closed with the test.
+                                }
+                            });
+            final long start = System.nanoTime();
+            final Ran ran =
+                    shell(
+                            "pinned_stall=2; pinned_attempt=40;"
+                                    + " pinned_pause() { [ \"$1\" -lt 2 ] && echo 15; };"
+                                    + " pinned_fetch https://127.0.0.1:"
+                                    + listener.getLocalPort()
+                                    + "/tool "
+                                    + sha("pinned")
+                                    + " "
+                                    + dir.resolve("tool"),
+                            "exec /usr/bin/curl --cacert " + pem + " \"$@\"");
+            final long seconds = (System.nanoTime() - start) / 1_000_000_000L;
+
+            assertThat(ran.exit()).as(ran.out()).isEqualTo(1);
+            assertThat(ran.out())
+                    .contains("(curl exit 28) on attempt 1 of 8")
+                    .contains("given up after 2 of at most 8 attempts");
+            assertThat(held).as("both attempts reached the listener").hasSize(2);
+            assertThat(seconds).as("two attempts of 2 s, not of 30 s").isLessThan(25);
+            assertNoPartLeft(dir.resolve("tool"));
+        }
+    }
+
+    private static void tool(String... command) throws IOException, InterruptedException {
+        final Process ran = new ProcessBuilder(command).redirectErrorStream(true).start();
+        final String said = new String(ran.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(ran.waitFor()).as(said).isZero();
     }
 
     @Test

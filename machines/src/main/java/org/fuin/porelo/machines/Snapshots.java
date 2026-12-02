@@ -738,8 +738,13 @@ public final class Snapshots {
      */
     static final String MUSL_INSTALLER = "install-musl.sh";
 
-    /** The rule for pinned downloads, {@code .github/actions/pinned-jdk/pinned.sh}, as built in. */
+    /**
+     * The rule for pinned downloads, {@code .github/actions/porelo-fetch/pinned.sh}, as built in.
+     */
     static final String PINNED_RULE = "pinned.sh";
+
+    /** Where a machine being prepared keeps the rule while its steps run. */
+    static final String PINNED_RULE_AT = "/root/porelo-pinned.sh";
 
     /** The installer's line that the rule takes the place of. */
     static final String PINNED_RULE_LINE = "# @pinned.sh@";
@@ -764,6 +769,20 @@ public final class Snapshots {
         return installer.substring(0, at + 1)
                 + resource(PINNED_RULE)
                 + installer.substring(at + line.length() - 1);
+    }
+
+    /**
+     * A script fragment that writes the rule for pinned downloads to {@value #PINNED_RULE_AT} on a
+     * machine, for the steps after it to source with bash.
+     *
+     * @return The fragment, which also runs under sh.
+     */
+    static String pinnedRule() {
+        return "cat > "
+                + PINNED_RULE_AT
+                + " <<'PORELO_PINNED_RULE'\n"
+                + resource(PINNED_RULE)
+                + "PORELO_PINNED_RULE";
     }
 
     private static String resource(String name) {
@@ -862,7 +881,9 @@ public final class Snapshots {
                 .replace("@MIRROR@", mirror(contents.registry()))
                 .replace("@PULLS@", pulls(contents.images()))
                 .replace("@CACHED@", cached(contents.images()))
-                .replace("@USER@", USER);
+                .replace("@USER@", USER)
+                // Last, so that no other placeholder is looked for in the rule.
+                .replace("@PINNED@", pinnedRule());
     }
 
     /**
@@ -986,8 +1007,8 @@ public final class Snapshots {
             """
             set -eu
             @PACKAGES@
-            curl -fsSL @DOWNLOAD@ -o /tmp/graalvm.tar.gz
-            echo '@SHA256@  /tmp/graalvm.tar.gz' | sha256sum -c -
+            @PINNED@
+            bash -c '. /root/porelo-pinned.sh && pinned_fetch "$@"' fetch @DOWNLOAD@ @SHA256@ /tmp/graalvm.tar.gz
             mkdir -p @GRAALVM@
             tar -xzf /tmp/graalvm.tar.gz -C @GRAALVM@ --strip-components=1
             rm -f /tmp/graalvm.tar.gz

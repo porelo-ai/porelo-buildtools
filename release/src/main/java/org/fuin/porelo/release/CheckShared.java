@@ -31,9 +31,10 @@ import org.jspecify.annotations.Nullable;
  * the code style every repository shares; a repository requires it by naming it, and one that is
  * named but missing is refused.
  *
- * <p>So is {@code .github/actions/pinned-jdk/pinned.sh}, the rule for pinned downloads, the one
- * helper a repository copies unchanged from porelo-buildtools, since its step runs before there is
- * Java. A repository that holds it has it compared even when the call does not name it.
+ * <p>So is every file of {@code .github/actions/porelo-fetch}, the shared scripts and lists for
+ * fetching, which a repository copies whole and unchanged from porelo-buildtools, since their steps
+ * run before there is Java. A repository that holds the folder has it compared even when the call
+ * does not name it: no file missing, none changed, none added, none a link.
  *
  * <p>A directory named, and a repository's {@code .agents/skills} even when the call does not name
  * it, is checked by {@link SharedSkills}; each skill a shared block's table of skills to load names
@@ -59,11 +60,15 @@ final class CheckShared {
     /** Where on the class path the shared {@code .editorconfig} is. */
     static final String SHARED_EDITORCONFIG = "/org/fuin/porelo/release/.editorconfig";
 
-    /** Where a repository holds the rule for pinned downloads, from its root. */
-    static final Path PINNED = Path.of(".github", "actions", "pinned-jdk", "pinned.sh");
+    /** Where a repository holds the shared scripts and lists for fetching, from its root. */
+    static final Path FETCH = Path.of(".github", "actions", "porelo-fetch");
 
-    /** Where on the class path the shared {@code pinned.sh} is. */
-    static final String SHARED_PINNED = "/org/fuin/porelo/release/pinned.sh";
+    /** The files of {@link #FETCH}, all of them. */
+    static final List<String> FETCH_FILES =
+            List.of("mirrors/debian.list", "mirrors/ubuntu.list", "pinned.sh");
+
+    /** Where on the class path the shared files of {@link #FETCH} are. */
+    static final String SHARED_FETCH = "/org/fuin/porelo/release/porelo-fetch/";
 
     private final PrintStream out;
 
@@ -94,17 +99,17 @@ final class CheckShared {
     }
 
     /**
-     * Checks every shared block in each file, and the repository's {@code pinned.sh} if it holds
-     * one.
+     * Checks every shared block in each file, and the repository's {@link #FETCH} if it holds it.
      *
      * @param files the files named
-     * @param root the repository's root, where an unnamed {@link #PINNED} is looked for
+     * @param root the repository's root, where an unnamed {@link #FETCH} is looked for
      * @return as {@link #check(List)}
      */
     int check(List<Path> files, Path root) {
         // Each file once, however it is named; a link counts as held, and is refused below.
         final java.util.Set<Path> seen = new java.util.HashSet<>();
         final List<Path> all = new ArrayList<>();
+        final List<String> folderFaults = new ArrayList<>();
         // Each skills directory once, by its absolute path, with the form it was named in.
         final Map<Path, Path> skills = new LinkedHashMap<>();
         for (final Path file : files) {
@@ -119,16 +124,18 @@ final class CheckShared {
                     continue;
                 }
             }
-            if (Files.isDirectory(file) || absolute.endsWith(SharedSkills.DIRECTORY)) {
+            if (absolute.endsWith(FETCH)) {
+                // Named as a folder, it is checked whole, and missing files are named.
+                fetchFolder(file, seen, all, folderFaults);
+            } else if (Files.isDirectory(file) || absolute.endsWith(SharedSkills.DIRECTORY)) {
                 skills.putIfAbsent(absolute, file);
             } else if (seen.add(absolute)) {
                 all.add(file);
             }
         }
-        final Path pinned = root.resolve(PINNED);
-        if (Files.exists(pinned, LinkOption.NOFOLLOW_LINKS)
-                && seen.add(pinned.toAbsolutePath().normalize())) {
-            all.add(pinned);
+        final Path fetch = root.resolve(FETCH);
+        if (Files.exists(fetch, LinkOption.NOFOLLOW_LINKS)) {
+            fetchFolder(fetch, seen, all, folderFaults);
         }
         // The skills of the root and of every repository whose rules are named go with them, a link
         // in
@@ -154,7 +161,7 @@ final class CheckShared {
                 all.add(rules);
             }
         }
-        final List<String> faults = new ArrayList<>();
+        final List<String> faults = new ArrayList<>(folderFaults);
         final List<String> fine = new ArrayList<>();
         // Per skills directory, the skills the tables of its repository's rules name.
         final Map<Path, java.util.Set<String>> named = new LinkedHashMap<>();
@@ -261,7 +268,49 @@ final class CheckShared {
         if (name != null && name.toString().equals(EDITORCONFIG)) {
             return SHARED_EDITORCONFIG;
         }
-        return file.toAbsolutePath().normalize().endsWith(PINNED) ? SHARED_PINNED : null;
+        final Path absolute = file.toAbsolutePath().normalize();
+        for (final String shared : FETCH_FILES) {
+            if (absolute.endsWith(FETCH.resolve(shared))) {
+                return SHARED_FETCH + shared;
+            }
+        }
+        return null;
+    }
+
+    /** Adds the shared files a folder must hold, and a fault for all else it holds. */
+    private static void fetchFolder(
+            Path folder, java.util.Set<Path> seen, List<Path> all, List<String> faults) {
+        if (Files.isSymbolicLink(folder)) {
+            faults.add(folder + ": a link; the repository carries a copy of the shared " + FETCH);
+            return;
+        }
+        for (final String shared : FETCH_FILES) {
+            final Path file = folder.resolve(shared);
+            if (seen.add(file.toAbsolutePath().normalize())) {
+                all.add(file);
+            }
+        }
+        if (!Files.isDirectory(folder)) {
+            return;
+        }
+        // A link is walked as itself, never followed, so one in place of a folder shows here.
+        try (java.util.stream.Stream<Path> held = Files.walk(folder)) {
+            held.filter(path -> !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+                    .filter(
+                            path ->
+                                    !FETCH_FILES.contains(
+                                            folder.relativize(path).toString().replace('\\', '/')))
+                    .sorted()
+                    .forEach(
+                            path ->
+                                    faults.add(
+                                            path
+                                                    + ": not one of the shared "
+                                                    + FETCH
+                                                    + " porelo-release carries"));
+        } catch (IOException | java.io.UncheckedIOException ex) {
+            faults.add(folder + ": could not be read: " + ex.getMessage());
+        }
     }
 
     /** The root a skills directory belongs to, where its {@code .claude/skills} link is. */
@@ -274,7 +323,9 @@ final class CheckShared {
     }
 
     private static String nameOf(String resource) {
-        return SHARED_PINNED.equals(resource) ? PINNED.toString() : EDITORCONFIG;
+        return resource.startsWith(SHARED_FETCH)
+                ? FETCH.resolve(resource.substring(SHARED_FETCH.length())).toString()
+                : EDITORCONFIG;
     }
 
     /**

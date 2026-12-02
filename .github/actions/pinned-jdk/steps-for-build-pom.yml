@@ -1,12 +1,13 @@
 # The steps that replace the one installing the GraalVM in a repository's own pinned-jdk action, for a repository that
-# takes the shared build tools from build/pom.xml. Copied by hand into that action's steps, with pinned.sh beside it;
+# takes the shared build tools from build/pom.xml. Copied by hand into that action's steps, with the porelo-fetch
+# folder beside it;
 # doc/pinned-downloads.md says when and what varies. Not used by any workflow here.
 - name: The shared build tools, and the pinned GraalVM's digest
   id: graalvm-pin
   shell: bash
   run: |
       set -eu
-      . "$GITHUB_ACTION_PATH/pinned.sh"
+      . "$GITHUB_ACTION_PATH/../porelo-fetch/pinned.sh"
       [ -n "${JAVA_HOME_25_X64:-}" ] || { echo "::error::this runner has no Java 25"; exit 1; }
       export JAVA_HOME="$JAVA_HOME_25_X64"
       # The wrapper fetches its Maven once, checks it against distributionSha256Sum and installs it only whole,

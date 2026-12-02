@@ -61,7 +61,7 @@ class SnapshotsTest {
         // JDK trusted because the host answered was the one exception nobody decided to make.
         assertThat(Snapshots.recipe("ubuntu"))
                 .contains(Snapshots.Contents.pinned().graalvmSha256())
-                .contains("sha256sum -c -");
+                .contains("pinned_fetch \"$@\"' fetch ");
     }
 
     @Test
@@ -171,8 +171,10 @@ class SnapshotsTest {
     void takesTheJdkFromWhatThePomPins() {
         assertThat(Snapshots.recipe("ubuntu", contents()))
                 .contains(
-                        "curl -fsSL https://github.example/graalvm-community-jdk-25i4_linux-x64_bin.tar.gz")
-                .contains("echo '" + "b".repeat(64) + "  /tmp/graalvm.tar.gz' | sha256sum -c -");
+                        "pinned_fetch \"$@\"' fetch https://github.example/graalvm-community-jdk-25i4_linux-x64_bin.tar.gz "
+                                + "b".repeat(64)
+                                + " /tmp/graalvm.tar.gz")
+                .contains("pinned_fetch() {");
     }
 
     @Test

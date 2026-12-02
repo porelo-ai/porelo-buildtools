@@ -72,8 +72,19 @@ import org.jspecify.annotations.Nullable;
  */
 final class PinnedJdk {
 
-    /** How long the download may take; the archive is a few hundred megabytes. */
-    private static final Duration DOWNLOAD = Duration.ofMinutes(10);
+    /**
+     * How long one attempt may take, and when its transfer counts as stalled.
+     *
+     * @param attempt how long the attempt may take at most
+     * @param bytes the bytes a second below which the transfer is too slow
+     * @param stall how long it may stay too slow, the wait for an answer included
+     */
+    record Limits(Duration attempt, int bytes, Duration stall) {
+
+        /** The rule's. */
+        static final Limits RULE =
+                new Limits(PinnedRetry.ATTEMPT, PinnedRetry.STALL_BYTES, PinnedRetry.STALL);
+    }
 
     private static final int BUFFER = 64 * 1024;
 
@@ -728,13 +739,36 @@ final class PinnedJdk {
     static void fetch(
             HttpClient http, URI address, @Nullable Credential credential, OutputStream into)
             throws IOException {
+        fetch(http, address, credential, into, Limits.RULE);
+    }
+
+    /**
+     * As {@link #fetch(HttpClient, URI, Credential, OutputStream)}, with limits of its own.
+     *
+     * @param http the client, which follows no redirect itself
+     * @param address where the archive is
+     * @param credential the token and the one origin it goes to, or {@code null}
+     * @param into where its bytes go
+     * @param limits when the attempt ends
+     * @throws Unavailable if the server answered a 5xx, the connection failed or broke off, or a
+     *     limit passed
+     * @throws IOException if the server answered anything else but 200, or writing failed
+     */
+    static void fetch(
+            HttpClient http,
+            URI address,
+            @Nullable Credential credential,
+            OutputStream into,
+            Limits limits)
+            throws IOException {
+        final long started = System.nanoTime();
         URI at = address;
         String name = address.toString();
         for (int hop = 0; ; hop++) {
             // The token goes with the address asked for, and never along a redirect, wherever it
             // leads.
             final HttpResponse<InputStream> response =
-                    send(http, at, hop == 0 ? credential : null, name);
+                    send(http, at, hop == 0 ? credential : null, name, limits, started);
             final int status = response.statusCode();
             final Optional<String> location = response.headers().firstValue("Location");
             if (isRedirect(status) && location.isPresent()) {
@@ -756,7 +790,7 @@ final class PinnedJdk {
                                 + ")";
                 continue;
             }
-            answered(name, response, into);
+            answered(name, response, into, limits, started);
             return;
         }
     }
@@ -766,11 +800,25 @@ final class PinnedJdk {
     }
 
     private static HttpResponse<InputStream> send(
-            HttpClient http, URI address, @Nullable Credential credential, String name)
+            HttpClient http,
+            URI address,
+            @Nullable Credential credential,
+            String name,
+            Limits limits,
+            long started)
             throws IOException {
+        final Duration left = limits.attempt().minus(Duration.ofNanos(System.nanoTime() - started));
+        if (!left.isPositive()) {
+            throw new Unavailable(
+                    name + " took longer than " + limits.attempt().toSeconds() + " s");
+        }
         final HttpRequest.Builder request;
         try {
-            request = HttpRequest.newBuilder(address).timeout(DOWNLOAD).GET();
+            // Until the answer's headers; the body is timed by its reading.
+            request =
+                    HttpRequest.newBuilder(address)
+                            .timeout(left.compareTo(limits.stall()) < 0 ? left : limits.stall())
+                            .GET();
         } catch (IllegalArgumentException ex) {
             throw new IOException(name + " is no address to fetch", ex);
         }
@@ -789,7 +837,11 @@ final class PinnedJdk {
     }
 
     private static void answered(
-            String address, HttpResponse<InputStream> response, OutputStream into)
+            String address,
+            HttpResponse<InputStream> response,
+            OutputStream into,
+            Limits limits,
+            long started)
             throws IOException {
         try (InputStream body = response.body()) {
             final int status = response.statusCode();
@@ -799,25 +851,39 @@ final class PinnedJdk {
             if (status != 200) {
                 throw new IOException(address + " answered HTTP " + status);
             }
-            copy(address, body, into);
+            copy(address, body, into, limits, started);
         }
     }
 
     // Not transferTo: a body that breaks off is worth another attempt, a disk that is full is not.
-    private static void copy(String address, InputStream body, OutputStream into)
+    private static void copy(
+            String address, InputStream body, OutputStream into, Limits limits, long started)
             throws IOException {
         final byte[] buffer = new byte[BUFFER];
-        while (true) {
-            final int read;
-            try {
-                read = body.read(buffer);
-            } catch (IOException ex) {
-                throw new Unavailable(address + " broke off: " + ex.getClass().getSimpleName(), ex);
+        try (StallWatch watch = new StallWatch(body, limits, started)) {
+            while (true) {
+                final int read;
+                try {
+                    read = body.read(buffer);
+                } catch (IOException ex) {
+                    final String ended = watch.ended();
+                    throw new Unavailable(
+                            address
+                                    + (ended == null
+                                            ? " broke off: " + ex.getClass().getSimpleName()
+                                            : " " + ended),
+                            ex);
+                }
+                final String ended = watch.ended();
+                if (ended != null) {
+                    throw new Unavailable(address + " " + ended);
+                }
+                if (read < 0) {
+                    return;
+                }
+                watch.read(read);
+                into.write(buffer, 0, read);
             }
-            if (read < 0) {
-                return;
-            }
-            into.write(buffer, 0, read);
         }
     }
 

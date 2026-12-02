@@ -28,12 +28,20 @@ Choices:
 
 ## Fetch a pinned file in a script
 
-You want a script to download a file by its digest, by the same rule as every Build. Source `pinned.sh` (bash) and
-call one of its two functions:
+You want a script to download a file by its digest, by the same rule as every Build. Source
+`.github/actions/porelo-fetch/pinned.sh` (bash) and call one of its two functions:
 
 - `pinned_fetch <url> <sha256> <file>`: keeps a file already in place that matches, fetches it otherwise, over HTTPS
   only;
-- `pinned_retry <what> <command>...`: for a fetch it does not make itself, such as the wrapper's Maven.
+- `pinned_retry [--attempt <seconds>] <what> <command>...`: for a fetch it does not make itself, such as the wrapper's
+  Maven. Each attempt is ended after the seconds, 600 unless you name others, with all it started.
+
+A function you give `pinned_retry` runs in a bash of its own: it sees your functions and your exported variables, no
+others. A secret it pipes into a command is an exported variable of the step, never `pinned_retry`'s standard input,
+which the first attempt would use up.
+
+`pinned.sh` lies in `.github/actions/porelo-fetch/`, a folder a repository copies whole and unchanged from
+porelo-buildtools. It needs bash, curl, sha256sum and timeout, so it runs on a runner, in a VM and in a container.
 
 What the two say goes to standard error, so it reaches the log.
 
@@ -62,7 +70,8 @@ repository holds its own copy of the action; there is no single source.
 1. Wait until the repository builds against a porelo-buildtools 0.5.2-SNAPSHOT that holds `--cache` and
    `--print-sha256`. With porelo-parent 0.2.2-SNAPSHOT, that is after the buildtools snapshot with this change is
    published.
-2. Copy `pinned.sh` unchanged from porelo-buildtools beside the action. `check-shared` refuses a copy that differs.
+2. Copy the folder `.github/actions/porelo-fetch` whole and unchanged from porelo-buildtools, and remove the
+   `pinned.sh` beside the action. `check-shared` refuses a folder that differs, misses a file or holds another one.
 3. Take the steps in `.github/actions/pinned-jdk/steps-for-build-pom.yml`, which replace the one installing the
    GraalVM in a repository that takes the tools from `build/pom.xml`. Put them into the action's `steps:`, indented as
    its other steps.

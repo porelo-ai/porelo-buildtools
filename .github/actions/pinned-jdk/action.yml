@@ -100,7 +100,7 @@ runs:
               PORELO_PINNED_GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}
           run: |
               set -eu
-              . "$GITHUB_ACTION_PATH/pinned.sh"
+              . "$GITHUB_ACTION_PATH/../porelo-fetch/pinned.sh"
               VERSION=3.12.0
               pinned_fetch "https://github.com/mvdan/sh/releases/download/v$VERSION/shfmt_v${VERSION}_linux_amd64" \
                   d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea \
@@ -121,7 +121,7 @@ runs:
           shell: bash
           run: |
               set -eu
-              . "$GITHUB_ACTION_PATH/pinned.sh"
+              . "$GITHUB_ACTION_PATH/../porelo-fetch/pinned.sh"
               if [ -z "${JAVA_HOME_25_X64:-}" ]; then
                   echo "::error::this runner has no Java 25 to install the pinned GraalVM with (JAVA_HOME_25_X64)"
                   exit 1

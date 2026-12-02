@@ -119,8 +119,10 @@ class AgentLegTest {
 
     @Test
     void leavesNoPlaceholderUnreplaced() {
-        assertThat(AgentLeg.install("ubuntu", "https://x", "p")).doesNotContain("@");
-        assertThat(AgentLeg.install("fedora", "https://x", "p")).doesNotContain("@");
+        assertThat(AgentLeg.install("ubuntu", "https://x", "p"))
+                .doesNotContainPattern("@[A-Z_0-9]+@");
+        assertThat(AgentLeg.install("fedora", "https://x", "p"))
+                .doesNotContainPattern("@[A-Z_0-9]+@");
     }
 
     @Test

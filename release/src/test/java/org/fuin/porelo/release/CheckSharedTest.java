@@ -192,13 +192,13 @@ class CheckSharedTest {
         assertThat(check(List.of(), directory)).as(stderr()).isEqualTo(0);
         assertThat(stdout())
                 .as("the copy found without being named, once")
-                .containsOnlyOnce(pinned + " is the shared .github/actions/pinned-jdk/pinned.sh");
+                .containsOnlyOnce(pinned + " is the shared .github/actions/porelo-fetch/pinned.sh");
 
         out.reset();
         assertThat(check(List.of(pinned), directory)).as(stderr()).isEqualTo(0);
         assertThat(stdout())
                 .as("named, it is checked once, not again as found")
-                .containsOnlyOnce("is the shared .github/actions/pinned-jdk/pinned.sh");
+                .containsOnlyOnce("is the shared .github/actions/porelo-fetch/pinned.sh");
     }
 
     @Test
@@ -206,12 +206,12 @@ class CheckSharedTest {
         final Path pinned =
                 pinned(sharedPinned().replace("pinned_attempts=8", "pinned_attempts=3"));
         final Path roundabout =
-                directory.resolve(".github/actions/../actions/./pinned-jdk/pinned.sh");
+                directory.resolve(".github/actions/../actions/./porelo-fetch/pinned.sh");
 
         assertThat(check(List.of(roundabout, pinned), directory)).isEqualTo(Stop.REFUSED);
         assertThat(stderr())
                 .as("one fault for the one file, its path written roundabout")
-                .containsOnlyOnce("differs from the shared .github/actions/pinned-jdk/pinned.sh")
+                .containsOnlyOnce("differs from the shared .github/actions/porelo-fetch/pinned.sh")
                 .contains("1 fault(s)");
     }
 
@@ -219,12 +219,10 @@ class CheckSharedTest {
     void checksTheRepositorysOwnPinnedShellBesideAnotherOneNamed() throws IOException {
         final Path own = pinned(sharedPinned().replace("pinned_attempts=8", "pinned_attempts=3"));
         final Path other = directory.resolve("other");
-        Files.createDirectories(other.resolve(CheckShared.PINNED).getParent());
-        Files.writeString(
-                other.resolve(CheckShared.PINNED), sharedPinned(), StandardCharsets.UTF_8);
+        Files.createDirectories(other.resolve(PINNED).getParent());
+        Files.writeString(other.resolve(PINNED), sharedPinned(), StandardCharsets.UTF_8);
 
-        assertThat(check(List.of(other.resolve(CheckShared.PINNED)), directory))
-                .isEqualTo(Stop.REFUSED);
+        assertThat(check(List.of(other.resolve(PINNED)), directory)).isEqualTo(Stop.REFUSED);
         assertThat(stderr()).as("the root's own copy still checked").contains(own + ":");
     }
 
@@ -243,15 +241,72 @@ class CheckSharedTest {
                         pinned
                                 + ":"
                                 + line
-                                + ": differs from the shared .github/actions/pinned-jdk/pinned.sh")
+                                + ": differs from the shared .github/actions/porelo-fetch/pinned.sh")
                 .contains("shared 'pinned_attempts=8', got 'pinned_attempts=3'");
+    }
+
+    // Prevents a repository whose steps run a script or read a list nobody holds to the shared one.
+    @Test
+    void refusesAMissingOrAnAddedFileOfTheSharedFolder() throws IOException {
+        pinned(sharedPinned());
+        final Path folder = directory.resolve(CheckShared.FETCH);
+        Files.delete(folder.resolve("mirrors/ubuntu.list"));
+        Files.writeString(folder.resolve("own.sh"), "echo own\n");
+
+        assertThat(check(List.of(), directory)).isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .contains(folder.resolve("mirrors/ubuntu.list") + ": missing")
+                .contains(folder.resolve("own.sh") + ": not one of the shared")
+                .contains("2 fault(s)");
+    }
+
+    @Test
+    void refusesALinkInPlaceOfTheFolderOrOfOneInIt() throws IOException {
+        pinned(sharedPinned());
+        final Path folder = directory.resolve(CheckShared.FETCH);
+        final Path elsewhere = directory.resolve("elsewhere");
+        Files.move(folder.resolve("mirrors"), elsewhere);
+        Files.createSymbolicLink(folder.resolve("mirrors"), elsewhere);
+
+        assertThat(check(List.of(), directory)).as("a folder in it").isEqualTo(Stop.REFUSED);
+
+        final Path whole = directory.resolve("whole");
+        Files.move(folder, whole);
+        Files.createSymbolicLink(folder, whole);
+        assertThat(check(List.of(), directory)).as("the folder itself").isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).contains(folder + ": a link");
+    }
+
+    // Prevents a repository that still holds the rule beside its own action from going red before
+    // it
+    // moves to the shared folder.
+    @Test
+    void leavesTheRulesFormerPlaceAlone() throws IOException {
+        final Path former = directory.resolve(".github/actions/pinned-jdk/pinned.sh");
+        Files.createDirectories(former.getParent());
+        Files.writeString(former, "pinned_attempts=8\n");
+        final Path agents = file(block("Shared Area", hash(TEXT), TEXT));
+
+        assertThat(check(List.of(agents), directory)).as(stderr()).isEqualTo(0);
+    }
+
+    @Test
+    @Tag("documents")
+    void theSharedFolderHoldsExactlyTheFilesChecked() throws IOException {
+        final Path folder = Path.of("..").resolve(CheckShared.FETCH);
+        try (java.util.stream.Stream<Path> held = Files.walk(folder)) {
+            assertThat(
+                            held.filter(Files::isRegularFile)
+                                    .map(path -> folder.relativize(path).toString()))
+                    .containsExactlyInAnyOrderElementsOf(CheckShared.FETCH_FILES);
+        }
     }
 
     @Test
     void refusesALinkInPlaceOfACopyNamedOrNotDanglingOrNot() throws IOException {
         final Path elsewhere = Files.writeString(directory.resolve("elsewhere.sh"), sharedPinned());
-        final Path pinned = directory.resolve(CheckShared.PINNED);
-        Files.createDirectories(pinned.getParent());
+        final Path pinned = pinned(sharedPinned());
+        Files.delete(pinned);
         Files.createSymbolicLink(pinned, elsewhere);
 
         assertThat(check(List.of(), directory)).as("a link to a true copy").isEqualTo(Stop.REFUSED);
@@ -262,7 +317,7 @@ class CheckSharedTest {
 
     @Test
     void refusesAMissingPinnedShellWhenNamed() {
-        final Path pinned = directory.resolve(CheckShared.PINNED);
+        final Path pinned = directory.resolve(PINNED);
 
         assertThat(check(List.of(pinned), directory)).isEqualTo(Stop.REFUSED);
         assertThat(stderr()).as("the file asked for").contains(pinned + ": missing");
@@ -283,15 +338,13 @@ class CheckSharedTest {
     void thisRepositorysOwnPinnedShellIsTheOneTheReleaseCarries() throws IOException {
         assertThat(sharedPinned())
                 .as("the release carries the pinned.sh porelo-buildtools' own action runs")
-                .isEqualTo(
-                        Files.readString(
-                                Path.of("..").resolve(CheckShared.PINNED), StandardCharsets.UTF_8));
+                .isEqualTo(Files.readString(Path.of("..").resolve(PINNED), StandardCharsets.UTF_8));
         assertThat(check(List.of(Path.of("../AGENTS.md")), Path.of("..")))
                 .as("this repository's rules and pinned.sh, from its root: " + stderr())
                 .isEqualTo(0);
         assertThat(stdout())
                 .as("pinned.sh checked from the root")
-                .contains("is the shared .github/actions/pinned-jdk/pinned.sh");
+                .contains("is the shared .github/actions/porelo-fetch/pinned.sh");
     }
 
     @Test
@@ -753,16 +806,32 @@ class CheckSharedTest {
                 .check(files, root);
     }
 
+    /** Where a repository holds the rule for pinned downloads. */
+    private static final Path PINNED = CheckShared.FETCH.resolve("pinned.sh");
+
+    /** The whole shared folder, its pinned.sh as given. */
     private Path pinned(String text) throws IOException {
-        final Path pinned = directory.resolve(CheckShared.PINNED);
-        Files.createDirectories(pinned.getParent());
-        return Files.writeString(pinned, text, StandardCharsets.UTF_8);
+        return pinned(directory, text);
+    }
+
+    private static Path pinned(Path root, String text) throws IOException {
+        for (final String shared : CheckShared.FETCH_FILES) {
+            final Path file = root.resolve(CheckShared.FETCH).resolve(shared);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, sharedFetch(shared), StandardCharsets.UTF_8);
+        }
+        return Files.writeString(root.resolve(PINNED), text, StandardCharsets.UTF_8);
     }
 
     private static String sharedPinned() {
-        try (InputStream in = CheckShared.class.getResourceAsStream(CheckShared.SHARED_PINNED)) {
+        return sharedFetch("pinned.sh");
+    }
+
+    private static String sharedFetch(String shared) {
+        try (InputStream in =
+                CheckShared.class.getResourceAsStream(CheckShared.SHARED_FETCH + shared)) {
             return new String(
-                    java.util.Objects.requireNonNull(in, "pinned.sh on the class path")
+                    java.util.Objects.requireNonNull(in, shared + " on the class path")
                             .readAllBytes(),
                     StandardCharsets.UTF_8);
         } catch (IOException ex) {
