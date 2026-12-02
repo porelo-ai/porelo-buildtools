@@ -9,6 +9,8 @@ updates:
       directories:
           - "/"
           - "/.github/actions/*"
+          # The shared folder, which moves here alone: the other repositories copy it.
+          - "/.github/actions/porelo-fetch/*"
       schedule:
           interval: weekly
       # A release becomes old enough to take after three days, as every other pin here.
