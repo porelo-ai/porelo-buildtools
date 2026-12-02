@@ -7,8 +7,12 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,10 +38,24 @@ class CheckFetchesTest {
         Files.writeString(file, text);
     }
 
+    /** Names the listing leaves out, as git leaves out what it does not track. */
+    private final Set<String> untracked = new HashSet<>();
+
+    // What git lists, as committed() keeps it: every file and every link to a file.
+    private List<Path> tracked(Path root) throws IOException {
+        try (Stream<Path> walk = Files.walk(root)) {
+            return walk.filter(path -> !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+                    .filter(Files::isRegularFile)
+                    .filter(path -> !untracked.contains(root.relativize(path).toString()))
+                    .toList();
+        }
+    }
+
     private int check() {
         return new CheckFetches(
                         new PrintStream(out, true, StandardCharsets.UTF_8),
-                        new PrintStream(err, true, StandardCharsets.UTF_8))
+                        new PrintStream(err, true, StandardCharsets.UTF_8),
+                        this::tracked)
                 .check(dir);
     }
 
@@ -305,22 +323,81 @@ class CheckFetchesTest {
         assertThat(errors()).contains("downloads.yml: bogus is no key of this form");
     }
 
-    // Prevents a link from leading the search out of the repository.
+    // Prevents a tracked link from leading the search out of the repository.
     @Test
-    void refusesALinkOutOfTheRepository() throws IOException {
+    void refusesATrackedLinkOutOfTheRepository() throws IOException {
         final Path outside = Files.createTempDirectory("outside-");
         try {
             Files.writeString(outside.resolve("x.sh"), "echo marker\n");
             write(".github/workflows/w.yml", "run: echo ok\n");
-            Files.createSymbolicLink(dir.resolve("build"), outside);
+            Files.createDirectories(dir.resolve("build"));
+            Files.createSymbolicLink(dir.resolve("build/x.sh"), outside.resolve("x.sh"));
             repository("hosts: []\n");
 
             assertThat(check()).isEqualTo(Stop.REFUSED);
-            assertThat(errors()).contains("is a link out of the repository");
+            assertThat(errors()).contains("build/x.sh is a link out of the repository");
         } finally {
             Files.deleteIfExists(outside.resolve("x.sh"));
             Files.deleteIfExists(outside);
         }
+    }
+
+    // Prevents ignored output, such as a build folder's Containerfile, from being read.
+    @Test
+    void doesNotReadAFileGitDoesNotTrack() throws IOException {
+        write(".github/workflows/w.yml", "run: echo ok\n");
+        write("target/Containerfile", "RUN curl x\n");
+        write("build/generated.sh", "curl x\n");
+        untracked.add("target/Containerfile");
+        untracked.add("build/generated.sh");
+        repository("hosts: []\n");
+
+        assertThat(check()).as(errors()).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8)).contains("1 files searched");
+    }
+
+    // Prevents the same planted fetch from passing once it is tracked.
+    @Test
+    void readsAFileGitTracks() throws IOException {
+        write(".github/workflows/w.yml", "run: echo ok\n");
+        write("build/generated.sh", "curl x\n");
+        repository("hosts: []\n");
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("build/generated.sh:1: bare curl");
+    }
+
+    // Prevents a folder that is no git checkout from being searched as if everything were tracked.
+    @Test
+    void cannotAnswerOutsideAGitCheckout() throws IOException {
+        write(".github/workflows/w.yml", "run: curl x\n");
+        repository("hosts: []\n");
+
+        final int code =
+                new CheckFetches(
+                                new PrintStream(out, true, StandardCharsets.UTF_8),
+                                new PrintStream(err, true, StandardCharsets.UTF_8))
+                        .check(dir);
+
+        assertThat(code).isEqualTo(Stop.UNANSWERED);
+        assertThat(errors()).contains("is not a git checkout");
+    }
+
+    // Prevents a git that fails from reading as a repository with nothing tracked.
+    @Test
+    void cannotAnswerWhenGitFails() throws IOException {
+        write(".github/workflows/w.yml", "run: echo ok\n");
+        repository("hosts: []\n");
+        Files.writeString(dir.resolve(".git"), "gitdir: /nonexistent\n");
+
+        final int code =
+                new CheckFetches(
+                                new PrintStream(out, true, StandardCharsets.UTF_8),
+                                new PrintStream(err, true, StandardCharsets.UTF_8))
+                        .check(dir);
+
+        assertThat(code).isEqualTo(Stop.UNANSWERED);
+        assertThat(errors()).contains("git ls-files");
     }
 
     // Prevents this repository's own files from holding a bare fetch.

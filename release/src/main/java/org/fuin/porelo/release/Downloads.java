@@ -250,11 +250,16 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
         final List<?> hostList = list(top.get("hosts"), origin, "hosts");
         for (int i = 0; i < hostList.size(); i++) {
             final Host host = host(hostList.get(i), origin, "hosts[" + i + "]");
-            if (!seen.add(host.host() + " " + host.kind().text())) {
+            if (!seen.add(host.host() + " " + host.kind().text() + " " + host.mechanism().text())) {
                 throw fault(
                         origin,
                         "hosts[" + i + "].host",
-                        "names " + host.host() + " twice as kind " + host.kind().text());
+                        "names "
+                                + host.host()
+                                + " twice as kind "
+                                + host.kind().text()
+                                + " with mechanism "
+                                + host.mechanism().text());
             }
             hosts.add(host);
         }

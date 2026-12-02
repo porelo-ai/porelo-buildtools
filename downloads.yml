@@ -43,15 +43,31 @@ hosts:
       # machines/AgentLeg.KEY_SHA256 is the digest, a Java constant no pin form reads.
       - url: https://fuinorg.jfrog.io/artifactory/api/security/keypair/porelo-packages/public
         sha256: e6e1f9f0bfd76a816d12560937377926f5bfe3b48b58125337f8266915f2c280
-  # What the acceptance legs install on a test machine, from the image's own sources.
+  # The mirrors of .github/actions/porelo-fetch/mirrors/*.list, which the machines' package calls go through.
+  - host: azure.archive.ubuntu.com
+    kind: package
+    mechanism: porelo-packages
   - host: archive.ubuntu.com
     kind: package
-    mechanism: none
-    reason: The acceptance leg's apt on an Ubuntu test machine uses the image's own sources, with no second source.
-  - host: mirrors.fedoraproject.org
+    mechanism: porelo-packages
+  - host: mirrors.edge.kernel.org
     kind: package
-    mechanism: none
-    reason: The acceptance leg's dnf on a Fedora test machine uses the image's own sources, with no second source.
+    mechanism: porelo-packages
+  - host: ftp.fau.de
+    kind: package
+    mechanism: porelo-packages
+  - host: deb.debian.org
+    kind: package
+    mechanism: porelo-packages
+  - host: cloudfront.debian.net
+    kind: package
+    mechanism: porelo-packages
+  - host: dl.fedoraproject.org
+    kind: package
+    mechanism: porelo-packages
+  - host: ftp.halifax.rwth-aachen.de
+    kind: package
+    mechanism: porelo-packages
   # The task image's base.
   - host: registry-1.docker.io
     kind: image
@@ -71,10 +87,7 @@ hosts:
     kind: api
     mechanism: none
     reason: A read of an image's tag list, with no digest and no second source.
-  - host: api.hetzner.cloud
-    kind: api
-    mechanism: none
-    reason: The rented machines' own API, with no second source.
+  # The rented machines' own API has no entry: the provider is named in the machines' tooling alone.
 
 # The task image's Containerfile lives in porelo.yml, which cannot COPY the checkout, so it cannot call the shared
 # scripts; its downloads are checked against their digests in the file itself.

@@ -34,7 +34,9 @@ Rules between the keys:
 - `pins` belong to `pinned_fetch` (files) and `porelo-image` (images) alone. `pinned_retry` bounds and retries a call
   whose answer has no digest to check; `porelo-packages` has its list and cache; neither names a pin.
 - `porelo-image` needs `kind: image`, `porelo-packages` needs `kind: package`.
-- A host appears once per kind.
+- A host appears once per kind and mechanism; one host may be fetched two ways.
+- A host that only a variable names (an address a script builds from its arguments) is left out, with a comment in the
+  file saying so.
 - A `pinned_fetch` or `porelo-image` entry names its pins. With none, it needs a `reason` (porelo-buildtools' own pins
   are read from its pom, installer and Java by its `Pin` classes, which `pinned-mirror` reads beside this file) and
   is refused without one.
@@ -118,7 +120,9 @@ and refuses a bare fetch in these files:
 - every Containerfile and Dockerfile (`Containerfile*`, `Dockerfile*`, `*.containerfile`, `*.dockerfile`) in the
   repository;
 - `porelo.yml`, read as a Containerfile: its `image.run` is searched like any other lines;
-- every `.yml`, `.yaml` and `.sh` file under a directory `check:` names. There it also refuses the Ansible modules
+- every `.yml`, `.yaml` and `.sh` file under a directory `check:` names (`roles` for Ansible, `.github/scripts` for a
+  repository that keeps scripts there, with a script such as `.github/scripts/artifactory.sh` that calls its own
+  address under `exempt:`). There it also refuses the Ansible modules
   `get_url`, `uri` and `apt`, with or without the `ansible.builtin.` prefix.
 
 A bare fetch is a command that is `curl`, `wget`, `apt-get install|update` (also `apt`), `dnf install`,
@@ -135,6 +139,10 @@ Let through:
 - a call under `pinned_retry`: `pinned_retry <what> curl ...` is accepted, since the rule bounds and retries it, and so
   is any other program given directly. A function handed to `pinned_retry` is not looked into: a `curl` inside a
   function of a repository script is a bare `curl` there and needs an `exempt:` entry for that script.
+
+Only files git tracks are searched (`git ls-files`), so ignored output such as `build/` or `target/` and a
+Containerfile in it is never read; outside a git checkout, or when git fails, the command ends unanswered (exit 2)
+and says why.
 
 An empty set of searched files is a failure, not a pass, and so is a `check:` directory that holds nothing to search
 or does not exist; a directory whose only files are exempt holds something to search. Every finding is one line naming the file, the line and the command; the exit code is 1 when there

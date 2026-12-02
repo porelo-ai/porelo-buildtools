@@ -147,12 +147,26 @@ class DownloadsTest {
 
     // Prevents a host named twice with a second, contradicting entry.
     @Test
-    void refusesTheSameHostAndKindTwice() {
+    void refusesTheSameHostKindAndMechanismTwice() {
         final String one =
                 "  - host: example.org\n    kind: api\n    mechanism: none\n    reason: x\n";
 
         assertThatThrownBy(() -> parse("hosts:\n" + one + one))
-                .hasMessage("downloads.yml: hosts[1].host names example.org twice as kind api");
+                .hasMessage(
+                        "downloads.yml: hosts[1].host names example.org twice as kind api with"
+                                + " mechanism none");
+    }
+
+    // Prevents a host that is fetched two ways from being unnameable.
+    @Test
+    void takesTheSameHostAndKindWithAnotherMechanism() throws Stop {
+        final String none =
+                "  - host: example.org\n    kind: file\n    mechanism: none\n    reason: x\n";
+        final String fetch =
+                "  - host: example.org\n    kind: file\n    mechanism: pinned_fetch\n"
+                        + "    reason: y\n";
+
+        assertThat(parse("hosts:\n" + none + fetch).hosts()).hasSize(2);
     }
 
     // Prevents a path that reaches outside the repository or hides in a form.

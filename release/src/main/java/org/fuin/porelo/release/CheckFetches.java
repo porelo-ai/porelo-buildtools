@@ -11,7 +11,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -32,8 +31,6 @@ public final class CheckFetches {
 
     private static final List<String> STANDARD =
             List.of(".github/workflows/", ".github/actions/", "build/");
-
-    private static final Set<String> SKIPPED = Set.of(".git", "target", "node_modules");
 
     private static final Pattern CONTAINERFILE =
             Pattern.compile(
@@ -69,8 +66,24 @@ public final class CheckFetches {
      * @param err where each finding and each fault is reported
      */
     public CheckFetches(PrintStream out, PrintStream err) {
+        this(out, err, CheckFetches::gitTracked);
+    }
+
+    CheckFetches(PrintStream out, PrintStream err, CheckProviders.TrackedFiles tracked) {
         this.out = Objects.requireNonNull(out, "out");
         this.err = Objects.requireNonNull(err, "err");
+        this.tracked = tracked;
+    }
+
+    private final CheckProviders.TrackedFiles tracked;
+
+    // Only what git tracks is searched: output a build leaves is no part of the repository, and a
+    // folder that is no checkout has no answer.
+    static List<Path> gitTracked(Path root) throws IOException {
+        if (!Files.exists(root.resolve(".git"))) {
+            throw new IOException(root + " is not a git checkout");
+        }
+        return CheckCitations.committed(root);
     }
 
     /**
@@ -123,12 +136,9 @@ public final class CheckFetches {
             }
         }
         final List<String> files = new ArrayList<>();
-        try (Stream<Path> walk = Files.walk(real)) {
-            for (final Path path : (Iterable<Path>) walk.sorted()::iterator) {
-                final String relative = real.relativize(path).toString().replace('\\', '/');
-                if (relative.isEmpty() || skipped(relative)) {
-                    continue;
-                }
+        try {
+            for (final Path path : tracked.of(root)) {
+                final String relative = root.relativize(path).toString().replace('\\', '/');
                 if (Files.isSymbolicLink(path)) {
                     if (!path.toRealPath().startsWith(real)) {
                         err.println(
@@ -139,12 +149,14 @@ public final class CheckFetches {
                     }
                     continue;
                 }
-                if (Files.isRegularFile(path)) {
-                    files.add(relative);
-                }
+                files.add(relative);
             }
         } catch (IOException ex) {
-            err.println("::error::check-fetches: cannot search " + root + ": " + ex.getMessage());
+            err.println(
+                    "::error::check-fetches: cannot list the files git tracks in "
+                            + root
+                            + " (git ls-files): "
+                            + ex.getMessage());
             return Stop.UNANSWERED;
         }
         int searched = 0;
@@ -218,15 +230,6 @@ public final class CheckFetches {
     private static boolean contains(byte[] bytes, byte value) {
         for (final byte b : bytes) {
             if (b == value) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean skipped(String relative) {
-        for (final String part : relative.split("/")) {
-            if (SKIPPED.contains(part)) {
                 return true;
             }
         }
