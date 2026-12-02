@@ -22,6 +22,23 @@ class LeaseTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    // Prevents a lease from waiting out a stalled mirror on its own, and a machine made by a
+    // snapshot older than the shared scripts from failing on a file nobody named.
+    @Test
+    void installsUnderTheRuleAndNamesTheFolderAMachineLacks() {
+        final String command = Lease.install("porelo-agent-pi");
+
+        assertThat(command)
+                .contains("[ -r /usr/local/lib/porelo-fetch/pinned.sh ] || { echo")
+                .contains("/usr/local/lib/porelo-fetch/pinned.sh is missing")
+                .contains("sudo bash -c '. /usr/local/lib/porelo-fetch/pinned.sh && pinned_retry")
+                .doesNotContain("sudo apt-get")
+                .doesNotContain("sudo dnf");
+        assertThat(command.indexOf("is missing"))
+                .as("checked before the first package call")
+                .isLessThan(command.indexOf("pinned_retry"));
+    }
+
     @Test
     void givesTheMachineBackOnceWhenClosedTwice() throws IOException {
         // A cancel closes it from its own thread while the leg's own finally may close it too.

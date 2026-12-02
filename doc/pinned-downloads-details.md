@@ -220,6 +220,41 @@ Inside a snapshot, the recipe fetches each base image as root, loads it as the b
 fetch goes through the machine's pull-through cache, which then holds every platform of the image, not only the
 machine's, since the whole index is copied.
 
+## Packages by the shared mirror lists
+
+`porelo-packages.sh` installs pinned packages of Ubuntu, Debian and Fedora through lists of mirrors that are the same for
+every repository (`mirrors/ubuntu.list`, `debian.list`, `debian-security.list`, `fedora.list`).
+
+- **The machine's own distribution only:** `<distribution>` must be what `/etc/os-release` says; another is refused
+  before anything is written. Only x86_64 has lists.
+- **apt** reads each list as `mirror+file:` in order of the priority on each line, in a deb822 source of its own
+  (`ubuntu.sources`, or `debian.sources` with a second one for Debian's security archive). With `Acquire::Retries "2"`
+  and a 30 s timeout, a mirror that refuses or stalls is left for the next. The distribution's own lines in
+  `/etc/apt/sources.list` are removed; any other source stays.
+- **dnf** reads `/etc/dnf/porelo-mirrors/*.list` as the mirror list of two repositories in one `.repo` file, with
+  `timeout=30`, `minrate=1024` and `retries=2`, and signatures checked. The distribution's own two repository files are
+  emptied, since dnf takes an id named twice from either.
+- **Every call under `pinned_retry`:** the index, the download and, on a miss, the install. The Porelo repository
+  `AgentLeg` adds stays its own source, with its own file unchanged, under the same limits.
+- **A pin the index does not name** is found after the index is read and before anything is downloaded: each such pin is
+  named with the version the index serves, or with none, and nothing is installed or cached.
+- **The cache** is a folder per distribution, pinned list and mirror lists, holding the packages and what they need on
+  the machine that filled it, and `SHA256SUMS`. A cache made where more was installed lacks what another machine needs,
+  which is a miss and is filled again.
+- **What a cache hit checks:** each file against the cache's own `SHA256SUMS`, that the folder holds exactly the files
+  that list names, and that none is a link. A file with other bytes, an added file or a link is no hit: the cache is
+  filled again, and nothing of it is installed. On Fedora dnf checks each rpm's signature again when it installs from
+  the cache. **Nothing re-authenticates a deb**: apt installs a local file without a signature, so the cache's writers
+  are trusted with what it holds, as with every cache of `actions/cache`.
+- **A hit reaches no mirror:** apt installs the files with no source and no list, so a package the cache lacks fails
+  there instead of reaching one.
+- **Root:** the files of `/etc` are written as root, through `sudo` where the caller is not root. `PORELO_PACKAGES_ROOT`,
+  empty by default, names a folder they go under instead, for a test.
+
+`porelo-packages.sh` and the mirror lists are in the folder a snapshot ships to `/usr/local/lib/porelo-fetch`, beside
+`pinned.sh`, which lies there once: the recipe, the agent leg and a lease source it from there. The recipe runs
+`mirrors` before its first package call and each `apt-get` and `dnf` call under `pinned_retry`.
+
 ## With the job's token
 
 On GitHub, a download from `https://github.com` goes with the job's token, so GitHub counts it against the job's own

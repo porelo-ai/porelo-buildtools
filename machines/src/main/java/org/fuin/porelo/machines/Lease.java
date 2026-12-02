@@ -318,13 +318,25 @@ public final class Lease implements AutoCloseable {
             throw new IllegalArgumentException("'" + agent + "' is not an agent package's name");
         }
         final String quoted = AgentLeg.quote(agent);
-        return "set -e; if command -v apt-get >/dev/null; then sudo apt-get update -qq >/dev/null; "
-                + "sudo apt-get install -y -qq "
-                + quoted
-                + " >/dev/null; "
-                + "else sudo dnf install -y -q "
-                + quoted
-                + " >/dev/null; fi";
+        // Each call is its own sudo: the rule's bash starts as root and sources the rule from its
+        // folder.
+        final String apt =
+                "sudo "
+                        + Snapshots.retried("the apt lists", "apt-get update -qq")
+                        + " >/dev/null && sudo "
+                        + Snapshots.retried("the packages", "apt-get install -y -qq " + quoted)
+                        + " >/dev/null";
+        final String dnf =
+                "sudo "
+                        + Snapshots.retried("the packages", "dnf install -y -q " + quoted)
+                        + " >/dev/null";
+        return "set -e; "
+                + Snapshots.requireFetchTools()
+                + "; if command -v apt-get >/dev/null; then "
+                + apt
+                + "; else "
+                + dnf
+                + "; fi";
     }
 
     @Override

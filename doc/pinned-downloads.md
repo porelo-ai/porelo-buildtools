@@ -87,7 +87,39 @@ In a script (bash, with `skopeo`; `load` needs podman or docker):
 
 The action keeps the archives in `actions/cache`, keyed by the digests, and installs skopeo only where it is missing and
 the cache did not already hold every archive. `skopeo-version` is the package version `porelo-packages.sh install`
-installs; the install line is written against that script's call and does not run until it exists.
+installs.
+
+## Install pinned packages
+
+You want a job, a VM or a container to install operating system packages at the versions you pinned, from the shared
+mirrors, so one stalled mirror does not stop it. Name each as `<name>=<version>` for the machine's own distribution,
+`ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-26.04`, `debian-13` or `fedora-<release>`; a star, an option or a name without a
+version is refused before anything is called.
+
+In a workflow, from your repository's copy of the `porelo-fetch` folder:
+
+```yaml
+- uses: ./.github/actions/porelo-fetch/packages
+  with:
+      packages: |
+          skopeo=<version>
+```
+
+In a script, as root or with sudo, with bash, curl, coreutils and findutils:
+
+- `porelo-packages.sh install <distribution> <name>=<version>...`: installs the pins from the cache, filling it first
+  where it does not do;
+- `porelo-packages.sh download <distribution> <name>=<version>...`: only fills the cache;
+- `porelo-packages.sh mirrors <distribution>`: points the machine's own sources at the shared mirror lists and installs
+  nothing, for a caller whose packages are not pinned. It needs nothing installed yet. Run each later `apt-get` or `dnf`
+  call under `pinned_retry`.
+
+A pin the index no longer names stops the run before anything is installed, naming each such pin and the version the
+index serves now, so you move your list. The action keeps the cache in `actions/cache`, keyed by the distribution, the
+pinned list and the mirror lists; on a hit no mirror is reached.
+
+A machine that porelo-machines prepares carries the folder in `/usr/local/lib/porelo-fetch`, and its sources already
+name the mirror lists. A lease or a leg fails naming that folder where the machine was made by an older snapshot.
 
 ## Download from github.com with the job's token
 

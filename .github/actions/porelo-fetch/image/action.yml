@@ -58,7 +58,7 @@ runs:
               command -v skopeo >/dev/null && exit 0
               [ -n "$SKOPEO_VERSION" ] || { echo "::error::skopeo is missing and no skopeo-version is given"; exit 1; }
               . /etc/os-release
-              "$GITHUB_ACTION_PATH/../porelo-packages.sh" install "$ID-$VERSION_ID" "skopeo=$SKOPEO_VERSION"
+              bash "$GITHUB_ACTION_PATH/../porelo-packages.sh" install "$ID-$VERSION_ID" "skopeo=$SKOPEO_VERSION"
 
         # Each image the cache lacks, whole and checked; one already in the directory that checks is kept.
         - name: Fetch the images

@@ -56,6 +56,48 @@ class AgentLegTest {
                 .contains("dnf install -y -q porelo porelo-agent-omp");
     }
 
+    // Prevents one stalled mirror from holding a leg for its whole timeout, and a machine that
+    // lacks the shared scripts from failing on a missing file nobody named.
+    @Test
+    void runsEachPackageCallUnderTheRuleFromTheFolderOneSnapshotShips() {
+        for (final String os : List.of("ubuntu", "fedora")) {
+            final String script = AgentLeg.install(os, "https://x/artifactory", "porelo-agent-pi");
+
+            assertThat(script)
+                    .as(os)
+                    .contains(". /usr/local/lib/porelo-fetch/pinned.sh && pinned_retry")
+                    .contains("/usr/local/lib/porelo-fetch/pinned.sh is missing")
+                    .doesNotContain("/root/porelo-pinned.sh")
+                    .doesNotContain("PORELO_PINNED_RULE");
+            assertThat(script.indexOf("is missing"))
+                    .as(os + ": checked before the first package call")
+                    .isLessThan(script.indexOf("pinned_retry"));
+            assertThat(
+                            script.lines()
+                                    .filter(
+                                            line ->
+                                                    line.contains("-get install")
+                                                            || line.contains("dnf install")
+                                                            || line.contains("apt-get update")))
+                    .as(os)
+                    .isNotEmpty()
+                    .allSatisfy(line -> assertThat(line).contains("pinned_retry"));
+        }
+    }
+
+    @Test
+    void keepsThePoreloRepositoryItsOwnSourceUnderTheSameLimits() {
+        assertThat(AgentLeg.install("ubuntu", "https://x/artifactory", "p"))
+                .contains(
+                        "echo \"deb [signed-by=/usr/share/keyrings/porelo.gpg] https://x/artifactory/porelo-dist-deb snapshots main\"")
+                .contains("> /etc/apt/sources.list.d/porelo.list");
+        assertThat(AgentLeg.install("fedora", "https://x/artifactory", "p"))
+                .contains("baseurl=https://x/artifactory/porelo-dist-rpm/snapshots")
+                .contains("timeout=30")
+                .contains("minrate=1024")
+                .contains("retries=2");
+    }
+
     @Test
     void installsACandidateByPathInThatSameCommand() {
         // A package built in the run and published nowhere still goes in beside porelo, so the

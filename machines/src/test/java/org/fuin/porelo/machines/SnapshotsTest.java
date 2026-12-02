@@ -40,8 +40,12 @@ class SnapshotsTest {
 
     @Test
     void usesEachDistributionsOwnPackageManager() {
-        assertThat(Snapshots.recipe("ubuntu")).contains("apt-get").doesNotContain("dnf ");
-        assertThat(Snapshots.recipe("fedora")).contains("dnf ").doesNotContain("apt-get");
+        assertThat(withoutScripts(Snapshots.recipe("ubuntu")))
+                .contains("apt-get")
+                .doesNotContain("dnf ");
+        assertThat(withoutScripts(Snapshots.recipe("fedora")))
+                .contains("dnf ")
+                .doesNotContain("apt-get");
     }
 
     @Test
@@ -129,8 +133,9 @@ class SnapshotsTest {
         final String recipe = Snapshots.recipe("ubuntu", contents());
 
         assertThat(recipe)
-                .contains(
-                        "install -m 0644 /root/porelo-pinned.sh /usr/local/lib/porelo-fetch/pinned.sh")
+                .containsOnlyOnce(
+                        "cat > /usr/local/lib/porelo-fetch/pinned.sh <<'PORELO_PINNED_RULE'")
+                .doesNotContain("/root/porelo-pinned.sh")
                 .contains("cat > /usr/local/lib/porelo-fetch/porelo-image.sh <<'PORELO_IMAGE_TOOL'")
                 .contains("porelo_image() {");
         assertThat(recipe.indexOf("/usr/local/lib/porelo-fetch/pinned.sh"))
@@ -138,6 +143,53 @@ class SnapshotsTest {
                 .isLessThan(recipe.indexOf("porelo-image.sh fetch docker.io/"));
         assertThat(Snapshots.recipe("fedora", contents())).contains(" skopeo ");
         assertThat(recipe).contains(" skopeo ");
+    }
+
+    /** The recipe's own commands, without the scripts and lists it writes onto the machine. */
+    private static String withoutScripts(String recipe) {
+        return recipe.replaceAll("(?s)<<'(PORELO_[A-Z_]+)'\n.*?\n\\1\n", "<<'$1'\n$1\n");
+    }
+
+    // Prevents a snapshot that reaches a mirror no list orders, or a package call that one stalled
+    // mirror holds for the whole job.
+    @Test
+    void pointsTheSourcesAtTheMirrorListsBeforeTheFirstPackageCallAndRetriesEach() {
+        for (final String os : List.of("ubuntu", "fedora")) {
+            final String recipe = Snapshots.recipe(os, contents());
+            final String mirrors =
+                    "bash /usr/local/lib/porelo-fetch/porelo-packages.sh mirrors \"$(. /etc/os-release";
+
+            assertThat(recipe)
+                    .as(os)
+                    .contains(mirrors)
+                    .contains("cat > /usr/local/lib/porelo-fetch/porelo-packages.sh <<'")
+                    .contains("cat > /usr/local/lib/porelo-fetch/mirrors/ubuntu.list <<'")
+                    .contains("cat > /usr/local/lib/porelo-fetch/mirrors/debian-security.list <<'")
+                    .contains("cat > /usr/local/lib/porelo-fetch/mirrors/debian.list <<'")
+                    .contains("cat > /usr/local/lib/porelo-fetch/mirrors/fedora.list <<'");
+            assertThat(recipe.indexOf(mirrors))
+                    .as(os + ": the sources are set before any package call")
+                    .isLessThan(recipe.indexOf("&& pinned_retry"));
+            assertThat(recipe.indexOf("/mirrors/fedora.list <<'"))
+                    .as(os + ": the lists lie there before the script reads them")
+                    .isLessThan(recipe.indexOf(mirrors));
+            assertThat(
+                            withoutScripts(recipe)
+                                    .lines()
+                                    .filter(
+                                            line ->
+                                                    line.contains("-get install")
+                                                            || line.contains("dnf install")))
+                    .as(os + ": every install runs under the rule")
+                    .isNotEmpty()
+                    .allSatisfy(line -> assertThat(line).contains("pinned_retry"));
+            assertThat(
+                            withoutScripts(recipe)
+                                    .lines()
+                                    .filter(line -> line.contains("apt-get update")))
+                    .as(os)
+                    .allSatisfy(line -> assertThat(line).contains("pinned_retry"));
+        }
     }
 
     @Test

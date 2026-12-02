@@ -67,10 +67,15 @@ final class CheckShared {
     static final List<String> FETCH_FILES =
             List.of(
                     "image/action.yml",
+                    "mirrors/debian-security.list",
                     "mirrors/debian.list",
+                    "mirrors/fedora.list",
                     "mirrors/ubuntu.list",
+                    "packages/action.yml",
                     "pinned.sh",
                     "porelo-image.sh",
+            List.of(
+                    "porelo-packages.sh",
                     "wrapper-dist.sh");
 
     /** Where on the class path the shared files of {@link #FETCH} are. */

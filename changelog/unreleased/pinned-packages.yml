@@ -1,0 +1,2 @@
+title: "`porelo-packages.sh` and the `porelo-fetch/packages` action install pinned Ubuntu, Debian and Fedora packages by the shared mirror lists, from a cache checked against its own list, naming each pin the index no longer names, and the snapshot recipe, the agent leg and a lease run their apt and dnf calls under the retry rule."
+type: added

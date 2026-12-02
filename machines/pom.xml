@@ -154,7 +154,7 @@
                     <exclude>**/*.properties</exclude>
                 </excludes>
             </resource>
-            <!-- The rule for pinned downloads, which the musl installer runs with where this repository is not, and the script that fetches an image by it. -->
+            <!-- The rule for pinned downloads, which the musl installer runs with where this repository is not, and the scripts and mirror lists a snapshot carries to a machine. -->
             <resource>
                 <directory>../.github/actions/porelo-fetch</directory>
                 <targetPath>org/fuin/porelo/machines</targetPath>
@@ -162,6 +162,8 @@
                 <includes>
                     <include>pinned.sh</include>
                     <include>porelo-image.sh</include>
+                    <include>porelo-packages.sh</include>
+                    <include>mirrors/*.list</include>
                 </includes>
             </resource>
         </resources>

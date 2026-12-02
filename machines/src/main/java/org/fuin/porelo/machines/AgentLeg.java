@@ -783,45 +783,74 @@ public final class AgentLeg {
                 baseurl=@BASE@/porelo-dist-rpm/@CHANNEL@
                 enabled=1
                 gpgcheck=0
+                timeout=30
+                minrate=1024
+                retries=2
                 EOF
-                dnf install -y -q podman
-                dnf install -y -q porelo @PACKAGE@
+                @REQUIRE@
+                @PODMAN@
+                @PORELO@
                 for p in @ALWAYS@; do
                     rpm -q "$p" >/dev/null 2>&1 && continue
-                    if dnf -q info "$p" >/dev/null 2>&1; then dnf install -y -q "$p"
+                    if dnf -q info "$p" >/dev/null 2>&1; then @ALSO@
                     else echo "$p is not offered by the repository - this machine will pass no message"; fi
                 done
                 """
                     .replace("@BASE@", artifactory)
                     .replace("@CHANNEL@", channel)
+                    .replace("@REQUIRE@", Snapshots.requireFetchTools())
+                    .replace(
+                            "@PODMAN@",
+                            Snapshots.retried("the packages", "dnf install -y -q podman"))
+                    .replace(
+                            "@PORELO@",
+                            Snapshots.retried(
+                                    "the Porelo packages", "dnf install -y -q porelo @PACKAGE@"))
+                    .replace(
+                            "@ALSO@",
+                            Snapshots.retried("the Porelo packages", "dnf install -y -q \"$p\""))
                     .replace("@PACKAGE@", installs)
                     .replace("@ALWAYS@", String.join(" ", ALWAYS));
         }
         return """
             set -eux
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq
-            apt-get install -y -qq ca-certificates curl gnupg podman
-            @PINNED@
-            bash -c '. /root/porelo-pinned.sh && pinned_fetch "$@"' fetch @KEY@ @KEY_SHA256@ /root/porelo-key.asc
+            @REQUIRE@
+            @UPDATE@
+            @PODMAN@
+            bash -c '. @FETCH_DIR@/pinned.sh && pinned_fetch "$@"' fetch @KEY@ @KEY_SHA256@ /root/porelo-key.asc
             gpg --dearmor < /root/porelo-key.asc > /usr/share/keyrings/porelo.gpg
             echo "deb [signed-by=/usr/share/keyrings/porelo.gpg] @BASE@/porelo-dist-deb @CHANNEL@ main" \\
                 > /etc/apt/sources.list.d/porelo.list
-            apt-get update
-            apt-get install -y -qq porelo @PACKAGE@
+            @UPDATE@
+            @PORELO@
             for p in @ALWAYS@; do
                 dpkg -s "$p" >/dev/null 2>&1 && continue
-                if apt-cache show "$p" >/dev/null 2>&1; then apt-get install -y -qq "$p"
+                if apt-cache show "$p" >/dev/null 2>&1; then @ALSO@
                 else echo "$p is not offered by the repository - this machine will pass no message"; fi
             done
             """
+                .replace("@REQUIRE@", Snapshots.requireFetchTools())
+                .replace("@UPDATE@", Snapshots.retried("the apt lists", "apt-get update -qq"))
+                .replace(
+                        "@PODMAN@",
+                        Snapshots.retried(
+                                "the packages",
+                                "apt-get install -y -qq ca-certificates curl gnupg podman"))
+                .replace(
+                        "@PORELO@",
+                        Snapshots.retried(
+                                "the Porelo packages", "apt-get install -y -qq porelo @PACKAGE@"))
+                .replace(
+                        "@ALSO@",
+                        Snapshots.retried("the Porelo packages", "apt-get install -y -qq \"$p\""))
+                .replace("@FETCH_DIR@", Snapshots.FETCH_DIR)
                 .replace("@ALWAYS@", String.join(" ", ALWAYS))
                 .replace("@KEY@", artifactory + "/api/security/keypair/porelo-packages/public")
                 .replace("@KEY_SHA256@", KEY_SHA256)
                 .replace("@BASE@", artifactory)
                 .replace("@CHANNEL@", channel)
-                .replace("@PACKAGE@", installs)
-                .replace("@PINNED@", Snapshots.pinnedRule());
+                .replace("@PACKAGE@", installs);
     }
 
     private static void run(Lease lease, String command) throws IOException {

@@ -4,11 +4,13 @@
 # usage: porelo-packages.sh mirrors <distribution>
 #        porelo-packages.sh download <distribution> <name>=<version>...
 #        porelo-packages.sh install <distribution> <name>=<version>...
+#        porelo-packages.sh key <distribution> <name>=<version>...   (what the cache of that list is called)
 # <distribution> is ubuntu-22.04|24.04|26.04, debian-13 or fedora-<release>, and must be the machine's own.
 # mirrors points the distribution's own sources at the list, for a caller whose set of packages is not pinned; other
 # sources stay. download fills the cache with the pinned packages and what they need on this machine; install takes
 # them from it, reaching no mirror, and fills it first where that does not do.
 # PORELO_PACKAGES_CACHE names the cache, by default ~/.cache/porelo-pinned/packages.
+# PORELO_PACKAGES_ROOT, empty by default, is a folder the files of /etc are written under instead, for a test.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=pinned.sh
@@ -26,7 +28,7 @@ packages_root() { # runs a command as root, through sudo where the caller is not
 packages_write() { # <file>: standard input into a file of root's, readable by every user as apt's own is
     local part
     part=$(mktemp) && cat >"$part"
-    packages_root install -D -m 0644 "$part" "$1"
+    packages_root install -D -m 0644 "$part" "${PORELO_PACKAGES_ROOT:-}$1"
     rm -f "$part"
 }
 
@@ -72,9 +74,9 @@ packages_mirrors_apt() {
             ;;
     esac | packages_write "/etc/apt/sources.list.d/$family.sources"
     # The distribution's own lines alone: another source a machine names stays.
-    if [ -s "$sources" ]; then
+    if [ -s "${PORELO_PACKAGES_ROOT:-}$sources" ]; then
         kept=$(sed -E '/^deb(-src)?[[:space:]].*(\.ubuntu\.com|apt-mirrors\.txt|deb\.debian\.org|security\.debian\.org)/d' \
-            "$sources")
+            "${PORELO_PACKAGES_ROOT:-}$sources")
         packages_write "$sources" <<<"$kept"
     fi
 }
@@ -126,7 +128,8 @@ packages_known() { # <pin>: succeeds when the index names that version
     local name=${1%%=*} version=${1#*=}
     case $family in
         fedora) [ -n "$(packages_root dnf -q repoquery "$name-$version")" ] ;;
-        *) apt-cache madison "$name" | cut -d'|' -f2 | grep -Fxq " $version " ;;
+        # No -q: grep ending early would end the pipeline with SIGPIPE, which pipefail reads as a miss.
+        *) apt-cache madison "$name" | cut -d'|' -f2 | grep -Fx " $version " >/dev/null ;;
     esac
 }
 
@@ -193,8 +196,10 @@ packages_cached() { # succeeds when the cache holds exactly what its list names,
     [ -d "$cache" ] && [ ! -L "$cache" ] && [ -f "$cache/SHA256SUMS" ] && [ ! -L "$cache/SHA256SUMS" ] || return 1
     while IFS= read -r -d '' name; do
         [ -f "$cache/$name" ] && [ ! -L "$cache/$name" ] || return 1
-        [ "$name" = SHA256SUMS ] || grep -Fq "  $name" "$cache/SHA256SUMS" || return 1
     done < <(find "$cache" -mindepth 1 -printf '%P\0')
+    # Whole names, never a part of one: a file named like the start of a listed name is no listed file.
+    [ "$(sed -E 's/^[0-9a-f]{64}  //' "$cache/SHA256SUMS" | sort)" \
+        = "$(find "$cache" -mindepth 1 ! -name SHA256SUMS -printf '%P\n' | sort)" ] || return 1
     [ ! -s "$cache/SHA256SUMS" ] || (cd "$cache" && sha256sum --quiet --strict -c SHA256SUMS >&2)
 }
 
@@ -235,17 +240,21 @@ verb=${1:-} distribution=${2:-}
 case $verb in mirrors | download | install | key) ;; *) packages_fail 'usage: mirrors|download|install <distribution> ...' ;; esac
 packages_distribution "$distribution"
 shift 2
+if [ "$verb" = mirrors ]; then
+    [ $# -eq 0 ] || packages_fail 'mirrors takes no package'
+else
+    packages_pins "$@"
+    key=$distribution-$(packages_key "$distribution" "$@")
+    if [ "$verb" = key ]; then
+        echo "$key"
+        exit 0
+    fi
+fi
+# Made after every refusal, so that a refused call touches nothing and asks no one.
 work=$(mktemp -d)
 trap 'packages_root rm -rf -- "$work"' EXIT
 if [ "$verb" = mirrors ]; then
-    [ $# -eq 0 ] || packages_fail 'mirrors takes no package'
     packages_mirrors
-    exit 0
-fi
-packages_pins "$@"
-key=$distribution-$(packages_key "$distribution" "$@")
-if [ "$verb" = key ]; then
-    echo "$key"
     exit 0
 fi
 cache=${PORELO_PACKAGES_CACHE:-$HOME/.cache/porelo-pinned/packages}/$key
@@ -261,6 +270,8 @@ if packages_cached; then
         exit 0
     fi
     echo "::warning::the cache does not do on this machine; fetching again" >&2
+elif [ -e "$cache" ]; then
+    echo "::warning::the cache is not what its list names; fetching again" >&2
 fi
 packages_fill "$@"
 if [ "$verb" = install ]; then
