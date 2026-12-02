@@ -21,6 +21,8 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
 
 ### The local Maven repository
 
+- **Maven's own requests** are bounded in `.mvn/jvm.config`: 30 s to connect and 60 s without an answer. The bound is per
+  request, not per build: a build that asks a stalled host for several files waits for each.
 - It is restored by its prefix in every job, and saved by the build job alone with `maven-cache-keep` as its last
   step.
 - Before the save, this repository's own modules at its version go, and so does every version directory in which the
@@ -246,7 +248,8 @@ every repository (`mirrors/ubuntu.list`, `debian.list`, `debian-security.list`, 
   before anything is written. Only x86_64 has lists.
 - **apt** reads each list as `mirror+file:` in order of the priority on each line, in a deb822 source of its own
   (`ubuntu.sources`, or `debian.sources` with a second one for Debian's security archive). With `Acquire::Retries "2"`
-  and a 30 s timeout, a mirror that refuses or stalls is left for the next. The distribution's own lines in
+  and a 30 s timeout, a mirror that refuses or stalls is left for the next; a mirror that does not
+  answer one request within 10 s is put last beforehand, so a dead one costs seconds and not those retries. The distribution's own lines in
   `/etc/apt/sources.list` are removed; any other source stays.
 - **dnf** reads `/etc/dnf/porelo-mirrors/*.list` as the mirror list of two repositories in one `.repo` file, with
   `timeout=30`, `minrate=1024` and `retries=2`, and signatures checked. The distribution's own two repository files are
