@@ -1,0 +1,2 @@
+title: "`prune-snapshots` deletes a snapshot version that is not among its package's newest three once every file of it is two days old, in place of 28."
+type: changed

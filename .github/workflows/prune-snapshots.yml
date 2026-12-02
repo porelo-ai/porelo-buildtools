@@ -1,5 +1,6 @@
-# Deletes old snapshot packages from Artifactory's Debian and RPM repositories: every file older than four weeks,
-# except the newest three versions of each package name, however old, and old version folders from the Windows, IntelliJ
+# Deletes old snapshot packages from Artifactory's Debian and RPM repositories: every file older than two days,
+# longer than any run between reading an index and loading a file, except the newest three versions of each package
+# name, however old, and old version folders from the Windows, IntelliJ
 # and host download repositories: all but the newest three and those a pointer file names, once every file in one is
 # older than two days. The releases channel is never touched.
 # The daily run deletes; a run started by hand only lists unless asked to delete.
@@ -67,7 +68,8 @@ jobs:
                   java -cp "release/target/classes:$(cat release/target/cp.txt)" org.fuin.porelo.release.Main \
                       prune-snapshots --probe "run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" $flag
 
-            # After the packages, with the same token; a failed package step does not hide the folders' run, and both fail the job; a failed build runs neither.
+            # After the packages, with the same token; a failed package step does not hide the folders' run, and both fail the
+            # job; a failed build runs neither.
             - name: Old download folders, and delete them if asked
               if: ${{ !cancelled() && steps.build.outcome == 'success' }}
               env:

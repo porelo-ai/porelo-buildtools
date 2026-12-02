@@ -21,9 +21,9 @@ class PruneSnapshotsTest {
 
     private static final Instant NOW = Instant.parse("2026-11-06T06:00:00Z");
 
-    private static final Instant OLD = NOW.minus(Duration.ofDays(40));
+    private static final Instant OLD = NOW.minus(Duration.ofDays(3));
 
-    private static final Instant YOUNG = NOW.minus(Duration.ofDays(3));
+    private static final Instant YOUNG = NOW.minus(Duration.ofDays(1));
 
     private final StandIn artifactory = new StandIn();
 
@@ -53,7 +53,7 @@ class PruneSnapshotsTest {
     }
 
     @Test
-    void keepsWhatIsYoungerThanFourWeeks() {
+    void keepsWhatIsYoungerThanTwoDays() {
         for (int build = 1; build <= 5; build++) {
             artifactory.deb(
                     "porelo-frontend",

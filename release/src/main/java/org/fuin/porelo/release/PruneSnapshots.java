@@ -44,8 +44,8 @@ public final class PruneSnapshots {
     /** How many versions of a name stay, however old. */
     static final int KEEP = 3;
 
-    /** Older than this is old. */
-    static final Duration AGE = Duration.ofDays(28);
+    /** Older than this is old: longer than any run between reading an index and loading a file. */
+    static final Duration AGE = Duration.ofDays(2);
 
     /**
      * How long an index may go on listing as many deleted files as before; Artifactory rewrites its
