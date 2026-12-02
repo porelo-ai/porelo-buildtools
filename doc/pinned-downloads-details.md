@@ -218,8 +218,9 @@ again by the pauses of the files' copy. A pin that fails does not keep the other
   the 15 min are spent. `PORELO_IMAGE_MIRROR` names another mirror, a host with an optional port and path; set empty,
   it turns the second source off. A mirror on `localhost` or `127.0.0.1` is read without TLS, for a test's local
   registry.
-- **The whole index** is copied (`skopeo copy --all --preserve-digests`), so the digest of the pin stays the digest of
-  what is kept; one platform would carry another.
+- **The whole index** is kept: its bytes as the registry gives them (`skopeo inspect --raw`), and each image it lists by
+  its own digest (`skopeo copy --preserve-digests`), since a copied list with zstd layers is rewritten. So the digest
+  of the pin stays the digest of what is kept; one platform would carry another. Every blob is hashed as it is taken.
 - **Checked by the archive itself,** never by skopeo's word: `index.json` must list the asked digest and no other, and
   the blob of that name must hash to it. The copy is made in a folder of its own beside the archive and renamed into
   place, so no reader sees half an archive.

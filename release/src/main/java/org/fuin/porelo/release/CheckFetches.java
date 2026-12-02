@@ -64,6 +64,9 @@ public final class CheckFetches {
                     "if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi",
                     "done");
 
+    /** A variable in a command's place, as {@code $sudo}: what follows may be the command. */
+    private static final Pattern VARIABLE = Pattern.compile("\\$[A-Za-z_][A-Za-z0-9_]*|\\?");
+
     private static final Pattern REDIRECTION =
             Pattern.compile("[0-9]*(?:&>>?|>>|>[|&]?|<<<|<<|<[&>]?)(.*)");
 
@@ -683,7 +686,9 @@ public final class CheckFetches {
             final String word = words.get(i);
             final String base = base(word);
             final Matcher redirection = REDIRECTION.matcher(word);
-            if (ASSIGNMENT.matcher(word).matches() || RESERVED.contains(word)) {
+            if (ASSIGNMENT.matcher(word).matches()
+                    || RESERVED.contains(word)
+                    || VARIABLE.matcher(word).matches()) {
                 i++;
             } else if (redirection.matches()) {
                 // A target written apart from its operator is the next word.

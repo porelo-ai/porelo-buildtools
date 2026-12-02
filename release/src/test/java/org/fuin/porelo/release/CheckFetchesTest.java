@@ -107,6 +107,20 @@ class CheckFetchesTest {
                 .containsExactly("wget");
     }
 
+    // Prevents a command behind a variable that may hold sudo, or nothing, from passing.
+    @Test
+    void findsAFetchBehindAVariable() {
+        for (final String line :
+                List.of(
+                        "$sudo apt-get update",
+                        "\"$sudo\" apt-get update",
+                        "${sudo} apt-get update",
+                        "${sudo:+sudo} apt-get update")) {
+            assertThat(rules(line)).as(line).containsExactly("apt-get update");
+        }
+        assertThat(rules("\"$tool\" install curl")).isEmpty();
+    }
+
     // Prevents a pin that names nothing from being found only by the publish that copies it.
     @Test
     void refusesAPinThatNamesNothing() throws IOException {

@@ -8,7 +8,8 @@
 # A reference is <registry>/<path>@sha256:<64 hex>, with a tag before the @ if the person wants one beside it; the tag
 # is dropped for the fetch, since the digest says which bytes. A tag alone, or anything that does not match whole, is
 # refused before any program runs. The archive is <directory>/<digest hex>.tar and holds the image's whole index
-# (skopeo copy --all), so the digest stays the index's own; a single platform would carry another digest.
+# and each image it lists, so the digest stays the index's own; a single platform would carry another digest. The
+# index is taken as the registry's bytes: skopeo copying a whole list rewrites one whose layers are zstd.
 # fetch keeps an archive already there that checks against the digest and reaches nothing. Otherwise it asks the
 # registry of the reference first, 3 attempts within 600 s, then the second source at once: the Artifactory repository
 # porelo-images, read without a token, as <mirror>/<registry>/<path>@sha256:<digest>. PORELO_IMAGE_MIRROR names another
@@ -24,6 +25,9 @@
 
 # The repository's own host: through the platform's a pull without a login ends in a refused token.
 pinned_image_mirror=fuinorg-porelo-images.jfrog.io
+
+# How an attempt ends when the source answered with other bytes, which asking again does not change.
+image_other=65
 
 image_error() { # <message>
     echo "::error::porelo-image: $*" >&2
@@ -85,6 +89,75 @@ image_loopback() { # <host>: succeeds for a registry on this machine, which has 
     return 1
 }
 
+image_pulled() { # <source> <archive> [<option>]: the source's bytes put together as an archive
+    local source=$1 archive=$2 layout=${2%/*}/layout one=${2%/*}/one repository=${1%@*} hex=${1##*@sha256:} blobs child \
+        children raw
+    shift 2
+    blobs=$layout/blobs/sha256
+    rm -rf "$layout" "$one"
+    mkdir -p "$blobs" || return
+    raw=$blobs/$hex
+    # No credential: the registry and the mirror are read as anybody reads them.
+    skopeo inspect --raw --no-creds ${1:+"$1"} "docker://$source" >"$raw" || return
+    image_hashed "$raw" "$hex" || return
+    if grep -q '"manifests"[[:space:]]*:' "$raw"; then
+        children=$(grep -o '"digest"[[:space:]]*:[[:space:]]*"sha256:[0-9a-f]\{64\}"' "$raw" |
+            sed -E 's/.*sha256:([0-9a-f]{64})"$/\1/' | sort -u)
+    else
+        children=$hex
+    fi
+    [ -n "$children" ] || return 1
+    for child in $children; do
+        # A folder takes every kind of manifest as it is.
+        skopeo copy --quiet --preserve-digests --src-no-creds ${1:+"--src-${1#--}"} \
+            "docker://$repository@sha256:$child" "dir:$one" || return
+        image_taken "$one" "$child" "$blobs" || return
+        rm -rf "$one"
+    done
+    printf '{"imageLayoutVersion":"1.0.0"}' >"$layout/oci-layout" || return
+    printf '{"schemaVersion":2,"manifests":[{"mediaType":"%s","digest":"sha256:%s","size":%s}]}' \
+        "$(image_type "$raw")" "$hex" "$(wc -c <"$raw" | tr -d ' ')" >"$layout/index.json" || return
+    tar -cf "$archive" -C "$layout" oci-layout index.json blobs || return
+    rm -rf "$layout"
+}
+
+image_hashed() { # <file> <hex>: fails with image_other when the file is something else
+    local have
+    have=$(sha256sum <"$1")
+    [ "${have%% *}" = "$2" ] || {
+        echo "::warning::a blob asked for as sha256:$2 is sha256:${have%% *}" >&2
+        return "$image_other"
+    }
+}
+
+image_taken() { # <folder> <manifest hex> <blobs>: a copied image's files, each by its own digest
+    local file name
+    image_hashed "$1/manifest.json" "$2" && mv -f "$1/manifest.json" "$3/$2" || return
+    for file in "$1"/*; do
+        name=${file##*/}
+        [ "$name" != version ] || continue
+        # skopeo names each blob by its digest.
+        image_hashed "$file" "$name" && mv -f "$file" "$3/$name" || return
+    done
+}
+
+image_type() { # <file>: the media type of a manifest or a list, which its own bytes name or, in an older one, do not
+    local type
+    for type in application/vnd.docker.distribution.manifest.list.v2+json \
+        application/vnd.docker.distribution.manifest.v2+json; do
+        # Only the top one: an OCI index may list an image of the other kind.
+        if tr -d '[:space:]' <"$1" | grep -qE "^\\{(\"schemaVersion\":2,)?\"mediaType\":\"${type//[.+]/.}\""; then
+            echo "$type"
+            return 0
+        fi
+    done
+    if grep -q '"manifests"[[:space:]]*:' "$1"; then
+        echo application/vnd.oci.image.index.v1+json
+    else
+        echo application/vnd.oci.image.manifest.v1+json
+    fi
+}
+
 image_copy() { # <first|second> <source> <archive> <start>: one source tried by the rule, whole or not at all
     local role=$1 source=$2 archive=$3 start=$4 attempts=$pinned_attempts deadline=900 attempt=1 elapsed most wait \
         status tls=
@@ -92,7 +165,7 @@ image_copy() { # <first|second> <source> <archive> <start>: one source tried by 
         attempts=$pinned_first_attempts
         deadline=$pinned_first_deadline
     fi
-    image_loopback "${source%%/*}" && tls=--src-tls-verify=false
+    image_loopback "${source%%/*}" && tls=--tls-verify=false
     while :; do
         # An attempt ends by its source's deadline, with 30 s for one that starts on it.
         elapsed=$(($(pinned_now) - start))
@@ -101,10 +174,12 @@ image_copy() { # <first|second> <source> <archive> <start>: one source tried by 
         [ "$most" -le "$pinned_attempt" ] || most=$pinned_attempt
         rm -f "$archive"
         status=0
-        # No credential: the registry and the mirror are read as anybody reads them.
-        pinned_attempted "$most" skopeo copy --quiet --all --preserve-digests --src-no-creds ${tls:+"$tls"} \
-            "docker://$source" "oci-archive:$archive" </dev/null || status=$?
+        pinned_attempted "$most" image_pulled "$source" "$archive" ${tls:+"$tls"} </dev/null || status=$?
         [ "$status" -ne 0 ] || return 0
+        if [ "$status" -eq "$image_other" ]; then
+            echo "::warning::$source holds something other than sha256:${source##*:}" >&2
+            return 1
+        fi
         elapsed=$(($(pinned_now) - start))
         if [ "$attempt" -ge "$attempts" ] || ! wait=$(pinned_pause "$attempt" "$elapsed" "$deadline"); then
             echo "::warning::$source not copied (exit $status); given up after $attempt of at most $attempts" \

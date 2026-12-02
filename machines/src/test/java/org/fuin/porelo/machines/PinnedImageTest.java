@@ -73,15 +73,21 @@ class PinnedImageTest {
 
         assertThat(ran.exit()).as(ran.out()).isZero();
         assertThat(calls())
-                .singleElement()
-                .asString()
-                .contains("copy --quiet --all --preserve-digests --src-no-creds")
-                .contains("docker://docker.io/library/ubuntu@sha256:" + image.hex() + " ")
-                .doesNotContain("24.04")
-                .endsWith("oci-archive:" + workOf(calls().get(0)) + "/image.tar");
-        assertThat(dir.resolve("images/" + image.hex() + ".tar")).isRegularFile();
-        assertThat(sha(dir.resolve("images/" + image.hex() + ".tar")))
-                .isEqualTo(sha(image.archive()));
+                .hasSize(2)
+                .allSatisfy(
+                        call ->
+                                assertThat(call)
+                                        .contains(
+                                                "docker://docker.io/library/ubuntu@sha256:"
+                                                        + image.hex())
+                                        .doesNotContain("24.04"));
+        assertThat(calls().get(0)).startsWith("inspect --raw --no-creds ");
+        assertThat(calls().get(1))
+                .startsWith("copy --quiet --preserve-digests --src-no-creds ")
+                .doesNotContain("--all");
+        assertThat(entries(dir.resolve("images/" + image.hex() + ".tar")))
+                .containsKeys("oci-layout", "index.json")
+                .containsEntry("blobs/sha256/" + image.hex(), image.hex());
         assertThat(left(dir.resolve("images"))).containsExactly(image.hex() + ".tar");
     }
 
@@ -111,9 +117,9 @@ class PinnedImageTest {
         final Ran ran = run(Map.of(), "fetch", image.reference(), dir.resolve("images").toString());
 
         assertThat(ran.exit()).as(ran.out()).isZero();
-        assertThat(calls()).hasSize(1);
-        assertThat(sha(dir.resolve("images/" + image.hex() + ".tar")))
-                .isEqualTo(sha(image.archive()));
+        assertThat(sources()).hasSize(1);
+        assertThat(entries(dir.resolve("images/" + image.hex() + ".tar")))
+                .containsEntry("blobs/sha256/" + image.hex(), image.hex());
     }
 
     // Prevents a planted link from handing over what it points at, or from being written through.
@@ -128,7 +134,7 @@ class PinnedImageTest {
         final Ran ran = run(Map.of(), "fetch", image.reference(), dir.resolve("images").toString());
 
         assertThat(ran.exit()).as(ran.out()).isZero();
-        assertThat(calls()).as("the link was not taken for a cached archive").hasSize(1);
+        assertThat(sources()).as("the link was not taken for a cached archive").hasSize(1);
         assertThat(dir.resolve("images/" + image.hex() + ".tar"))
                 .isRegularFile()
                 .satisfies(path -> assertThat(Files.isSymbolicLink(path)).isFalse());
@@ -154,8 +160,8 @@ class PinnedImageTest {
                         "docker.io/library/ubuntu@sha256:" + image.hex(),
                         "docker.io/library/ubuntu@sha256:" + image.hex(),
                         MIRROR + "/docker.io/library/ubuntu@sha256:" + image.hex());
-        assertThat(sha(dir.resolve("images/" + image.hex() + ".tar")))
-                .isEqualTo(sha(image.archive()));
+        assertThat(entries(dir.resolve("images/" + image.hex() + ".tar")))
+                .containsEntry("blobs/sha256/" + image.hex(), image.hex());
     }
 
     // Prevents skopeo's word from being enough: a registry that answers with other bytes is no
@@ -177,8 +183,8 @@ class PinnedImageTest {
                 .containsExactly(
                         "docker.io/library/ubuntu@sha256:" + image.hex(),
                         MIRROR + "/docker.io/library/ubuntu@sha256:" + image.hex());
-        assertThat(sha(dir.resolve("images/" + image.hex() + ".tar")))
-                .isEqualTo(sha(image.archive()));
+        assertThat(entries(dir.resolve("images/" + image.hex() + ".tar")))
+                .containsEntry("blobs/sha256/" + image.hex(), image.hex());
     }
 
     @Test
@@ -227,6 +233,41 @@ class PinnedImageTest {
 
         assertThat(ran.exit()).as(ran.out()).isNotZero();
         assertThat(sources()).hasSize(2);
+        assertThat(left(dir.resolve("images"))).isEmpty();
+    }
+
+    // Prevents an index skopeo would rewrite, as one with zstd layers, from failing on every
+    // attempt: the index stays the registry's bytes and each image it lists comes by its digest.
+    @Test
+    void keepsAListWhoseImagesAreCopiedOneByOne() throws Exception {
+        final Image list = list("ten-list", false);
+        skopeo(list, null, "docker.io/ good");
+
+        final Ran ran = run(Map.of(), "fetch", list.reference(), dir.resolve("images").toString());
+
+        assertThat(ran.exit()).as(ran.out()).isZero();
+        assertThat(calls().stream().filter(call -> call.startsWith("copy ")).count()).isEqualTo(2);
+        assertThat(entries(dir.resolve("images/" + list.hex() + ".tar")))
+                .as("the index, two images and their layers, each under its own digest")
+                .hasSize(2 + 1 + 2 + 2)
+                .allSatisfy(
+                        (name, hex) -> {
+                            if (name.startsWith("blobs/")) {
+                                assertThat(name).isEqualTo("blobs/sha256/" + hex);
+                            }
+                        });
+    }
+
+    // Prevents a layer with other bytes from being kept under its digest's name.
+    @Test
+    void refusesALayerThatIsNotItsDigest() throws Exception {
+        final Image list = list("eleven-list", true);
+        skopeo(list, null, "docker.io/ good");
+
+        final Ran ran = run(Map.of(), "fetch", list.reference(), dir.resolve("images").toString());
+
+        assertThat(ran.exit()).as(ran.out()).isNotZero();
+        assertThat(ran.out()).contains("a blob asked for as sha256:");
         assertThat(left(dir.resolve("images"))).isEmpty();
     }
 
@@ -395,27 +436,79 @@ class PinnedImageTest {
         return new Image(hex, archive);
     }
 
+    /** A list of two images with one layer each, the last layer's bytes not its digest's if so. */
+    private Image list(String seed, boolean tampered) throws IOException {
+        final Path blobs = Files.createDirectories(dir.resolve("layout-" + seed + "/blobs/sha256"));
+        final StringBuilder manifests = new StringBuilder();
+        for (final String part : List.of("a", "b")) {
+            final byte[] layer = (seed + part).getBytes(StandardCharsets.UTF_8);
+            final boolean other = tampered && part.equals("b");
+            Files.write(
+                    blobs.resolve(sha(layer)),
+                    other ? "other bytes".getBytes(StandardCharsets.UTF_8) : layer);
+            final byte[] manifest =
+                    ("{\"schemaVersion\":2,\"layer\":\"" + sha(layer) + "\"}")
+                            .getBytes(StandardCharsets.UTF_8);
+            Files.write(blobs.resolve(sha(manifest)), manifest);
+            manifests
+                    .append(manifests.isEmpty() ? "" : ",")
+                    .append("{\"digest\":\"sha256:")
+                    .append(sha(manifest))
+                    .append("\"}");
+        }
+        final byte[] index =
+                ("{\"schemaVersion\":2,\"manifests\":[" + manifests + "]}")
+                        .getBytes(StandardCharsets.UTF_8);
+        Files.write(blobs.resolve(sha(index)), index);
+        return new Image(sha(index), dir.resolve(seed + "-source.tar"));
+    }
+
     /**
      * A stand-in skopeo that logs each call and answers by the start of its source, one line of the
-     * plan each: the prefix and what it does - fail, wrong (another image's archive) or good.
+     * plan each: the prefix and what it does - fail, wrong (another image's bytes) or good. It
+     * answers {@code inspect --raw} and {@code copy} of one image to a folder as skopeo does, and
+     * refuses a copy of a whole list as skopeo refuses one whose layers are zstd.
      */
     private void skopeo(Image good, Image wrong, String plan) throws IOException {
+        final Path goodLayout = layout(good);
+        final Path wrongLayout = wrong == null ? goodLayout : layout(wrong);
         program(
                 "skopeo",
-                "echo \"$*\" >> "
-                        + dir.resolve("calls")
-                        + "\nfor a in \"$@\"; do source=$dest; dest=$a; done"
-                        + "\nsource=${source#docker://}; dest=${dest#oci-archive:}; action=fail"
-                        + "\nwhile read -r prefix action; do case \"$source\" in \"$prefix\"*) break ;; esac;"
-                        + " done <<'PLAN'\n"
-                        + plan
-                        + "\nPLAN"
-                        + "\ncase $action in fail) echo 'connection refused' >&2; exit 1 ;;"
-                        + " wrong) cp "
-                        + (wrong == null ? "/dev/null" : wrong.archive())
-                        + " \"$dest\" ;; good) cp "
-                        + good.archive()
-                        + " \"$dest\" ;; esac");
+                """
+                echo "$*" >> @D@/calls
+                for a in "$@"; do case $a in
+                    docker://*) source=${a#docker://} ;;
+                    dir:*) into=${a#dir:} ;;
+                    --all) echo 'Manifest list must be converted' >&2; exit 1 ;;
+                esac; done
+                action=fail
+                while read -r prefix action; do case "$source" in "$prefix"*) break ;; esac; done <<'PLAN'
+                @PLAN@
+                PLAN
+                case $action in
+                    good) layout=@GOOD@ ;;
+                    wrong) layout=@WRONG@ ;;
+                    *) echo 'connection refused' >&2; exit 1 ;;
+                esac
+                hex=${source##*:}
+                [ "$action" = good ] || hex=@WRONGHEX@
+                manifest=$layout/blobs/sha256/$hex
+                if [ "$1" = inspect ]; then cat "$manifest"; exit; fi
+                mkdir -p "$into" && cp "$manifest" "$into/manifest.json" && echo x > "$into/version"
+                for blob in $(sed -n 's/.*"layer":"\\([0-9a-f]*\\)".*/\\1/p' "$manifest"); do
+                    cp "$layout/blobs/sha256/$blob" "$into/$blob"
+                done
+                """
+                        .replace("@D@", dir.toString())
+                        .replace("@PLAN@", plan)
+                        .replace("@GOOD@", goodLayout.toString())
+                        .replace("@WRONGHEX@", wrong == null ? good.hex() : wrong.hex())
+                        .replace("@WRONG@", wrongLayout.toString()));
+    }
+
+    private Path layout(Image image) {
+        final String name = image.archive().getFileName().toString();
+        return dir.resolve("layout-" + name.substring(0, name.indexOf("-source")));
     }
 
     /** A program on the PATH ahead of the real ones, and a sleep that does not wait. */
@@ -435,6 +528,10 @@ class PinnedImageTest {
     private List<String> sources() throws IOException {
         final List<String> sources = new ArrayList<>();
         for (final String call : calls()) {
+            // One per attempt: the copies follow the index.
+            if (!call.startsWith("inspect --raw --no-creds")) {
+                continue;
+            }
             for (final String word : call.split(" ")) {
                 if (word.startsWith("docker://")) {
                     sources.add(word.substring("docker://".length()));
@@ -444,10 +541,22 @@ class PinnedImageTest {
         return sources;
     }
 
-    private static String workOf(String call) {
-        final String archive =
-                call.substring(call.indexOf("oci-archive:") + "oci-archive:".length());
-        return archive.substring(0, archive.lastIndexOf('/'));
+    /** The archive's entries, each name with its content's digest. */
+    private Map<String, String> entries(Path archive) throws IOException, InterruptedException {
+        final Path into = Files.createTempDirectory(dir, "entries-");
+        final Process tar =
+                new ProcessBuilder("tar", "-xf", archive.toString(), "-C", into.toString())
+                        .redirectErrorStream(true)
+                        .start();
+        tar.getInputStream().readAllBytes();
+        assertThat(tar.waitFor()).isZero();
+        final Map<String, String> entries = new java.util.TreeMap<>();
+        try (var found = Files.walk(into)) {
+            for (final Path file : found.filter(Files::isRegularFile).toList()) {
+                entries.put(into.relativize(file).toString(), sha(file));
+            }
+        }
+        return entries;
     }
 
     private static List<String> left(Path directory) throws IOException {
