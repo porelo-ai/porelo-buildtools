@@ -56,24 +56,24 @@ class AgentLegTest {
                 .contains("dnf install -y -q porelo porelo-agent-omp");
     }
 
-    // Prevents one stalled mirror from holding a leg for its whole timeout, and a machine that
-    // lacks the shared scripts from failing on a missing file nobody named.
+    // Prevents one stalled mirror from holding a leg for its whole timeout, and a leg from failing
+    // on its first package call: it boots a stock image, which holds no shared scripts.
     @Test
-    void runsEachPackageCallUnderTheRuleFromTheFolderOneSnapshotShips() {
+    void bringsTheRuleToAStockMachineAndRunsEachPackageCallUnderIt() {
         for (final String os : List.of("ubuntu", "fedora")) {
             final String script = AgentLeg.install(os, "https://x/artifactory", "porelo-agent-pi");
 
             assertThat(script)
                     .as(os)
                     .contains(". /usr/local/lib/porelo-fetch/pinned.sh && pinned_retry")
-                    .contains("/usr/local/lib/porelo-fetch/pinned.sh is missing")
-                    .doesNotContain("/root/porelo-pinned.sh")
-                    .doesNotContain("PORELO_PINNED_RULE");
-            assertThat(script.indexOf("is missing"))
-                    .as(os + ": checked before the first package call")
-                    .isLessThan(script.indexOf("pinned_retry"));
+                    .contains("cat > /usr/local/lib/porelo-fetch/pinned.sh")
+                    .doesNotContain("/root/porelo-pinned.sh");
+            assertThat(script.indexOf("cat > /usr/local/lib/porelo-fetch/pinned.sh"))
+                    .as(os + ": there before the first package call")
+                    .isLessThan(script.indexOf(". /usr/local/lib/porelo-fetch/pinned.sh"));
             assertThat(
-                            script.lines()
+                            script.replace(Snapshots.fetchTools(), "")
+                                    .lines()
                                     .filter(
                                             line ->
                                                     line.contains("-get install")

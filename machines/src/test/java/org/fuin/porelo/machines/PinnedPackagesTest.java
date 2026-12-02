@@ -403,7 +403,7 @@ class PinnedPackagesTest {
                         + """
                         [ -f @D@/index/$2 ] || exit 0
                         case $1 in
-                        madison) while read -r v; do echo "$2 | $v | http://mirror.test/ubuntu noble/main amd64 Packages"; done < @D@/index/$2 ;;
+                        madison) while read -r v; do printf "%10s | %10s | %s\\n" "$2" "$v" "http://mirror.test/ubuntu noble/main amd64 Packages"; done < @D@/index/$2 ;;
                         policy) echo "$2:"; echo "  Candidate: $(head -n 1 @D@/index/$2)" ;;
                         esac
                         """

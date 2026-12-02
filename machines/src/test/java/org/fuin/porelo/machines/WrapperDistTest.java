@@ -43,6 +43,9 @@ class WrapperDistTest {
 
     @TempDir Path dir;
 
+    /** The wrapper's folder, below the test's. */
+    private String home = "m2";
+
     // Prevents a Build from failing on the wrapper's own fetch, which has no retry and no second
     // source: with the wrapper's host refused, the mirror's copy is placed and mvnw runs it.
     @Test
@@ -86,6 +89,20 @@ class WrapperDistTest {
                 .contains(MAVEN_URL + " answered HTTP")
                 .contains(MIRROR + "/pinned/" + sha256(archive) + "/apache-maven-9.9.9-bin.zip");
         assertNothingPlaced(dir.resolve("m2"));
+    }
+
+    // Prevents a folder's name from being run as a command when the script ends.
+    @Test
+    void aQuoteInTheFoldersNameIsNoCommand() throws Exception {
+        final byte[] archive = fakeMavenZip("apache-maven-9.9.9");
+        final Path project = mavenProject(MAVEN_URL, sha256(archive));
+        home = "m'$(echo marker > ran)'2";
+
+        final Ran ran = run(project, curl("refuse", "refuse"), "maven");
+
+        assertThat(ran.exit()).as(ran.out()).isEqualTo(1);
+        assertThat(project.resolve("ran")).as("what the name holds ran").doesNotExist();
+        assertNothingPlaced(dir.resolve(home));
     }
 
     // Prevents a distribution that is not the pinned one from being placed.
@@ -379,7 +396,7 @@ class WrapperDistTest {
         env.remove("GITHUB_SERVER_URL");
         env.put("PATH", bin + ":" + env.get("PATH"));
         env.put("HOME", dir.resolve("home").toString());
-        env.put("MAVEN_USER_HOME", dir.resolve("m2").toString());
+        env.put("MAVEN_USER_HOME", dir.resolve(home).toString());
         env.put("GRADLE_USER_HOME", dir.resolve("gradle").toString());
         env.put("PORELO_PINNED_MIRROR", MIRROR);
         env.put("JAVA_HOME", System.getProperty("java.home"));

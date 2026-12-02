@@ -787,7 +787,7 @@ public final class AgentLeg {
                 minrate=1024
                 retries=2
                 EOF
-                @REQUIRE@
+                @FETCH_TOOLS@
                 @PODMAN@
                 @PORELO@
                 for p in @ALWAYS@; do
@@ -798,7 +798,7 @@ public final class AgentLeg {
                 """
                     .replace("@BASE@", artifactory)
                     .replace("@CHANNEL@", channel)
-                    .replace("@REQUIRE@", Snapshots.requireFetchTools())
+                    .replace("@FETCH_TOOLS@", Snapshots.fetchTools())
                     .replace(
                             "@PODMAN@",
                             Snapshots.retried("the packages", "dnf install -y -q podman"))
@@ -815,7 +815,7 @@ public final class AgentLeg {
         return """
             set -eux
             export DEBIAN_FRONTEND=noninteractive
-            @REQUIRE@
+            @FETCH_TOOLS@
             @UPDATE@
             @PODMAN@
             bash -c '. @FETCH_DIR@/pinned.sh && pinned_fetch "$@"' fetch @KEY@ @KEY_SHA256@ /root/porelo-key.asc
@@ -830,7 +830,7 @@ public final class AgentLeg {
                 else echo "$p is not offered by the repository - this machine will pass no message"; fi
             done
             """
-                .replace("@REQUIRE@", Snapshots.requireFetchTools())
+                .replace("@FETCH_TOOLS@", Snapshots.fetchTools())
                 .replace("@UPDATE@", Snapshots.retried("the apt lists", "apt-get update -qq"))
                 .replace(
                         "@PODMAN@",

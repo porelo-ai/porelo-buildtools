@@ -211,6 +211,16 @@ image_load() { # <reference> <directory> [--tag <name>]
         image_error "$runtime could not name the image $name"
         return 1
     }
+    # A digest answers only under a repository the image has a name in.
+    case $name in
+        "$image_repository":*) ;;
+        *)
+            "$runtime" tag "$shown" "$image_repository:porelo-${image_hex:0:12}" || {
+                image_error "$runtime could not name the image $image_repository:porelo-${image_hex:0:12}"
+                return 1
+            }
+            ;;
+    esac
     if "$runtime" image inspect "$image_repository@sha256:$image_hex" >/dev/null 2>&1; then
         echo "$image_repository@sha256:$image_hex loaded into $runtime" >&2
     elif [ "$runtime" = podman ]; then

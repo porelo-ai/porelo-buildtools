@@ -122,20 +122,17 @@ wrapper_unpack() { # <archive> <folder>: unpacks it, refusing an entry that leav
 }
 
 wrapper_entry_ok() { # <entry>: succeeds when it stays inside the folder it is unpacked into
-    local entry=$1 part
+    local entry=$1
     case $entry in /* | *\\*) return 1 ;; esac
-    local IFS=/
-    for part in $entry; do
-        [ "$part" != .. ] || return 1
-    done
+    case /$entry/ in */../*) return 1 ;; esac
 }
 
 wrapper_place() { # <parent> <hash> <fetched name> <then> <marker>: builds the distribution beside its place
     local parent=$1 hash=$2 file=$3 build=$4 marker=$5 work
     mkdir -p "$parent"
     work=$(mktemp -d "$parent/.$hash.XXXXXX")
-    # shellcheck disable=SC2064
-    trap "rm -rf -- '$work'" EXIT
+    # shellcheck disable=SC2064 # $work is local, so its value goes in, quoted for the shell that reads it.
+    trap "rm -rf -- $(printf '%q' "$work")" EXIT
     pinned_fetch "$url" "$sha256" "$work/$file"
     "$build" "$work" "$file"
     # Another run may have placed it meanwhile; a folder without the marker is a half that the wrapper would not take.

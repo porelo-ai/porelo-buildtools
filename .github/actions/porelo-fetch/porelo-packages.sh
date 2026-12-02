@@ -12,6 +12,8 @@
 # PORELO_PACKAGES_CACHE names the cache, by default ~/.cache/porelo-pinned/packages.
 # PORELO_PACKAGES_ROOT, empty by default, is a folder the files of /etc are written under instead, for a test.
 set -euo pipefail
+# apt-cache's words are read below, and the order of files is in the cache's name.
+export LC_ALL=C
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=pinned.sh
 . "$here/pinned.sh"
@@ -174,7 +176,7 @@ packages_known() { # <pin>: succeeds when the index names that version
     case $family in
         fedora) [ -n "$(packages_root dnf -q repoquery "$name-$version")" ] ;;
         # No -q: grep ending early would end the pipeline with SIGPIPE, which pipefail reads as a miss.
-        *) apt-cache madison "$name" | cut -d'|' -f2 | grep -Fx " $version " >/dev/null ;;
+        *) apt-cache madison "$name" | cut -d'|' -f2 | tr -d ' ' | grep -Fx -- "$version" >/dev/null ;;
     esac
 }
 
@@ -216,14 +218,14 @@ packages_fill() { # <pin>...: the cache holds the packages and what they need he
             # Without keepcache dnf removes what it downloaded.
             pinned_retry 'the packages' packages_root dnf -q install -y --downloadonly --setopt=keepcache=1 \
                 --setopt=install_weak_deps=False --setopt=system_cachedir="$work/dnf" "${specs[@]}"
-            packages_root find "$work/dnf" -name '*.rpm' -exec cp {} "$fresh/" \;
+            packages_root find "$work/dnf" -name '*.rpm' -exec cp -t "$fresh/" {} +
             ;;
         *)
             mkdir -p "$work/apt/partial"
             # apt drops to its own user for a download, which cannot reach a folder of the caller's.
             pinned_retry 'the packages' packages_root apt-get install -y -qq --no-install-recommends --download-only \
                 -o APT::Sandbox::User=root -o Dir::Cache::archives="$work/apt/" "${specs[@]}"
-            packages_root find "$work/apt" -maxdepth 1 -name '*.deb' -exec cp {} "$fresh/" \;
+            packages_root find "$work/apt" -maxdepth 1 -name '*.deb' -exec cp -t "$fresh/" {} +
             ;;
     esac
     packages_root chown -R "$(id -u):$(id -g)" "$fresh"

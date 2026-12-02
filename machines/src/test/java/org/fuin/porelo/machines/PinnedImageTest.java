@@ -307,6 +307,19 @@ class PinnedImageTest {
             Files.createDirectories(dir.resolve("images"));
             Files.copy(archive, dir.resolve("images/" + hex + ".tar"));
             final String reference = "localhost/" + unique + "/named@sha256:" + hex;
+            final String kept = "localhost/" + unique + "/alone";
+
+            final Ran alone =
+                    run(
+                            Map.of(),
+                            "load",
+                            kept + "@sha256:" + hex,
+                            dir.resolve("images").toString());
+            podmanQuietly(dir, "rmi", kept + ":porelo-" + hex.substring(0, 12));
+
+            assertThat(alone.exit())
+                    .as("a reference without a tag answers too: " + alone.out())
+                    .isZero();
 
             final Ran ran =
                     run(
