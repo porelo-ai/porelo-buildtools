@@ -163,6 +163,9 @@ public interface Artifactory {
                 Pattern.compile(
                         "<data type=\"primary\">.*?<location href=\"([^\"]+)\"", Pattern.DOTALL);
 
+        /** How much of a refusal's body is said. */
+        private static final int SAID_LIMIT = 300;
+
         private final String root;
 
         private final String token;
@@ -436,12 +439,34 @@ public interface Artifactory {
                 return Optional.empty();
             }
             if (status / 100 == 5) {
-                throw new Unanswered(method + " " + address + ": HTTP " + status);
+                throw new Unanswered(method + " " + address + ": HTTP " + status + said(response));
             }
             if (status / 100 != 2) {
-                throw new IOException(method + " " + address + ": HTTP " + status);
+                throw new IOException(method + " " + address + ": HTTP " + status + said(response));
             }
             return Optional.of(response.body());
+        }
+
+        /**
+         * What the service said with a refusal, on one bounded line: its words and its {@code
+         * Retry-After}, the token never.
+         */
+        private String said(HttpResponse<byte[]> response) {
+            final byte[] body = response.body();
+            final String words =
+                    new String(body, 0, Math.min(body.length, SAID_LIMIT), StandardCharsets.UTF_8)
+                            .replace(token.isEmpty() ? "\0" : token, "***")
+                            .replaceAll("[\\p{Cntrl}\\s]+", " ")
+                            .strip();
+            final String retry =
+                    response.headers()
+                            .firstValue("Retry-After")
+                            .map(value -> value.replaceAll("[\\p{Cntrl}\\s]+", " ").strip())
+                            .filter(value -> !value.isEmpty())
+                            .map(value -> value.length() > 40 ? value.substring(0, 40) : value)
+                            .orElse("");
+            return (words.isEmpty() ? "" : ": " + words)
+                    + (retry.isEmpty() ? "" : " (Retry-After: " + retry + ")");
         }
     }
 }

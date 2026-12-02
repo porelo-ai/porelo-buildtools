@@ -7,7 +7,7 @@ Every command of the build tools in detail: what it reads, what it refuses and w
 | Artifact | Commands |
 |---|---|
 | `porelo-machines` | `sweep`, `snapshot`, `acceptance`, `lease`, `jdk`, `musl` |
-| `porelo-release` | `check-actions`, `check-workflows`, `check-shared`, `check-citations`, `check-commits`, `check-doc-site`, `check-readmes`, `check-releases`, `check-deploy`, `check-linkage`, `check-package-version`, `third-party-notices`, `prune-snapshots`, `pinned-mirror`, `check-fetches`, `check-pin`, `check-providers`, `add-fetched-cli`, `compare-bills`, `update`, … |
+| `porelo-release` | `check-actions`, `check-workflows`, `check-shared`, `check-citations`, `check-commits`, `check-doc-site`, `check-readmes`, `check-releases`, `check-deploy`, `check-linkage`, `check-package-version`, `third-party-notices`, `prune-snapshots`, `prune-folders`, `pinned-mirror`, `check-fetches`, `check-pin`, `check-providers`, `add-fetched-cli`, `compare-bills`, `update`, … |
 | `porelo-json` | none: the JSON reader and writer `porelo-release` and `porelo-machines` share, and `porelo`'s `dist/package-check` reads |
 
 See [test machines](machines.md) for requests by kind, credentials, and cleanup.
@@ -54,7 +54,7 @@ Writes and moves:
 - writes a package's third-party notices from the jars compiled into it and its bill (`third-party-notices`);
 - records an agent's pinned CLI artifacts in the package's bill;
 - moves named pins;
-- deletes old snapshot packages from Artifactory (`prune-snapshots`);
+- deletes old snapshot packages and old download folders from Artifactory (`prune-snapshots`, `prune-folders`);
 - fills the organization's Artifactory with every file and image this repository pins (`pinned-mirror`), the pins named in `downloads.yml` and the images of `machines/pom.xml` included ([its form](downloads-yml.md); images go to `porelo-images` by the registry API, which needs `skopeo` and the repository's `porelo-image.sh`);
 - refuses a bare fetch outside the shared scripts (`check-fetches`).
 
@@ -400,6 +400,37 @@ Every push to `main` of a repository that ships a package adds a snapshot to Art
 | 0 | done |
 | 1 | a deletion failed or an index kept a deleted file |
 | 2 | something could not be read, before any deletion |
+
+## What `prune-folders` deletes
+
+The Windows, IntelliJ and host downloads lie in `porelo-dist-windows`, `porelo-dist-intellij` and `porelo-dist-host`, one
+folder per version under `snapshots/`, and nothing else removes one. The workflow *Prune snapshot packages* runs
+`prune-folders [--delete]` after `prune-snapshots`, with the same token and the same dry-run switch.
+
+- **What it reads:** `JF_URL` and `JF_ACCESS_TOKEN`, as `prune-snapshots` does.
+- **Which folders:** directly below `snapshots/` of each product - the root, and `porelo-planner/` in the Windows
+  repository, each ordered and kept on its own. Only a name that starts with a digit and holds letters, digits and
+  `.+~-` is a version; any other (`latest`, say) is never deleted and does not count among the newest three. The
+  `releases` channel is never listed.
+- **Which go:** the three newest versions as dpkg orders them stay, and so do the three whose youngest file was stored
+  last, since an older naming such as `0.5.0-SNAPSHOT.46` sorts above `0.5.0~snapshot.47`; a folder with no file takes no
+  place. Every folder a pointer file names stays too. Of
+  the others, a folder goes when it holds files and every file was stored more than two days before the run. A folder
+  with a younger file, no file or a folder inside it stays, and each is looked at once more right before its delete; a
+  folder that answers 404 to its listing fails the repository, or counts as a failed deletion at that second look.
+- **Pointer files:** the IntelliJ repository's `snapshots/latest/updatePlugins.xml` names the version an IDE reads. It
+  is read as XML without a DTD or an entity and is never deleted or rewritten. The `url` of every `plugin` element,
+  relative ones taken from the pointer's own place, must yield a version folder, and at least one of them must be
+  listed; every other `snapshots/<name>/` the file mentions is kept too. A pointer that is absent, unreadable or fails
+  that stops its repository.
+- **A fault stops its repository, not the others:** a listing that fails, a missing `snapshots` folder or a file that
+  cannot be dated deletes nothing there, says the service's own answer and fails the run.
+
+| Code | When |
+|---|---|
+| 0 | done |
+| 1 | a deletion was refused |
+| 2 | a repository could not be read whole, or Artifactory did not answer a delete, which ends that repository's deletes |
 
 ## What `check-linkage` reads
 

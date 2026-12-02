@@ -1,0 +1,2 @@
+title: "`prune-folders` deletes old version folders of the Windows, IntelliJ and host downloads once all but the newest three and those a pointer file names are two days old, and *Prune snapshot packages* runs it after the packages."
+type: added

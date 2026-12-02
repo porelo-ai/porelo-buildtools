@@ -53,6 +53,9 @@ class ArtifactoryTest {
                     exchange.getRequestBody().readAllBytes();
                     final Map.Entry<Integer, byte[]> answer =
                             answers.getOrDefault(key, Map.entry(404, new byte[0]));
+                    if (retryAfter != null) {
+                        exchange.getResponseHeaders().add("Retry-After", retryAfter);
+                    }
                     exchange.sendResponseHeaders(
                             answer.getKey(),
                             answer.getValue().length == 0 ? -1 : answer.getValue().length);
@@ -71,6 +74,9 @@ class ArtifactoryTest {
     void stop() {
         server.stop(0);
     }
+
+    /** Sent as {@code Retry-After} with every answer when set. */
+    private volatile String retryAfter;
 
     private void answer(String key, int status, String body) {
         answers.put(key, Map.entry(status, body.getBytes(StandardCharsets.UTF_8)));
@@ -128,6 +134,37 @@ class ArtifactoryTest {
                 .as("404 deleted nothing either")
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("HTTP 404");
+    }
+
+    @Test
+    void aRefusalCarriesTheServicesWordsOnOneLineBoundedAndWithoutTheToken() {
+        retryAfter = "30";
+        answer(
+                "DELETE /artifactory/porelo-dist-host/snapshots/0.5.1",
+                403,
+                "{\"errors\":[{\"message\":\"no delete\\nright for "
+                        + TOKEN
+                        + "\"}]}"
+                        + "x".repeat(2000));
+        answer("DELETE /artifactory/porelo-dist-host/snapshots/0.5.2", 503, "overloaded");
+
+        assertThatThrownBy(() -> artifactory.delete("porelo-dist-host", "snapshots/0.5.1"))
+                .as("the words, the retry hint, one bounded line, no token")
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("HTTP 403")
+                .hasMessageContaining("no delete")
+                .hasMessageContaining("Retry-After: 30")
+                .hasMessageNotContaining(TOKEN)
+                .satisfies(
+                        ex -> {
+                            assertThat(ex.getMessage()).as("one line").doesNotContain("\n");
+                            assertThat(ex.getMessage().length()).as("bounded").isLessThan(600);
+                        });
+        assertThatThrownBy(() -> artifactory.delete("porelo-dist-host", "snapshots/0.5.2"))
+                .as("a server error stays unanswered and says its body")
+                .isInstanceOf(Artifactory.Unanswered.class)
+                .hasMessageContaining("HTTP 503")
+                .hasMessageContaining("overloaded");
     }
 
     @Test

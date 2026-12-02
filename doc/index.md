@@ -26,7 +26,7 @@ way would make the two impossible to release one after the other.
 | Artifact | What it does |
 |---|---|
 | `porelo-machines` | Rents test machines and the snapshots they boot from, runs the acceptance legs on them, and installs the pinned GraalVM and musl toolchain in a build. |
-| `porelo-release` | Checks workflows, shared rules, commits, citations, documents, releases and packages, moves named pins and prunes old snapshot packages. |
+| `porelo-release` | Checks workflows, shared rules, commits, citations, documents, releases and packages, moves named pins and prunes old snapshot packages and old download folders. |
 | `porelo-json` | The JSON reader and writer `porelo-release` and `porelo-machines` share, and `porelo`'s `dist/package-check` reads. |
 
 | Repository | Uses |

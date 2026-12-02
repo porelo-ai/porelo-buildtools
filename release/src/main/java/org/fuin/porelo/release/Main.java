@@ -47,6 +47,7 @@ public final class Main {
                     "third-party-notices",
                     "check-snapshot-filter",
                     "prune-snapshots",
+                    "prune-folders",
                     "artifactory",
                     "pinned-mirror",
                     "check-fetches");
@@ -332,11 +333,28 @@ public final class Main {
                     checkPackageVersion(rest, out, err, CheckPackageVersion.PackageMetadata.TOOLS);
             case "third-party-notices" -> thirdPartyNotices(rest, out, err);
             case "prune-snapshots" -> pruneSnapshots(rest, out, err, env);
+            case "prune-folders" -> pruneFolders(rest, out, err, env);
             case "artifactory" -> artifactory(rest, out, err, env);
             case "pinned-mirror" -> pinnedMirror(rest, out, err, env, web);
             case "check-fetches" -> checkFetches(rest, out, err);
             default -> unknown(command, err);
         };
+    }
+
+    private static final String PRUNE_FOLDERS_USAGE = "prune-folders [--delete]";
+
+    private static int pruneFolders(
+            List<String> rest, PrintStream out, PrintStream err, Map<String, String> env) {
+        final Options options = Options.parse(rest, Set.of(), Set.of("--delete"));
+        if (options == null || !options.positional().isEmpty()) {
+            return usage(err, PRUNE_FOLDERS_USAGE);
+        }
+        final Artifactory artifactory = artifactoryOf("prune-folders", env, err);
+        if (artifactory == null) {
+            return Stop.UNANSWERED;
+        }
+        return new PruneFolders(artifactory, out, err)
+                .run(options.flag("--delete"), java.time.Instant.now());
     }
 
     private static final String PRUNE_USAGE = "prune-snapshots --probe NAME [--delete]";
