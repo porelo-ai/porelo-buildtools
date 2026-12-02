@@ -1,0 +1,2 @@
+title: "`porelo-image.sh fetch` and `load` and the `porelo-fetch/image` action fetch a container image pinned by digest as an OCI archive that keeps its index digest, from its registry or else from Artifactory's `porelo-images`, check it against the digest, cache it by it and load it into podman or docker, refuse a tag alone, and the snapshot recipe's base images go through them."
+type: added

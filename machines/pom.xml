@@ -154,13 +154,14 @@
                     <exclude>**/*.properties</exclude>
                 </excludes>
             </resource>
-            <!-- The rule for pinned downloads, which the musl installer runs with where this repository is not. -->
+            <!-- The rule for pinned downloads, which the musl installer runs with where this repository is not, and the script that fetches an image by it. -->
             <resource>
                 <directory>../.github/actions/porelo-fetch</directory>
                 <targetPath>org/fuin/porelo/machines</targetPath>
                 <filtering>false</filtering>
                 <includes>
                     <include>pinned.sh</include>
+                    <include>porelo-image.sh</include>
                 </includes>
             </resource>
         </resources>

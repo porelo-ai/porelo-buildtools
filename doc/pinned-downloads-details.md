@@ -188,6 +188,38 @@ A pin that fails does not keep the others out.
   run of the command from a machine musl.cc answers. Until then the Publish job ends with 2 on it, and the other files
   still go up.
 
+## Images by digest
+
+`porelo-image.sh` fetches a pinned image by the same rule and the same two kinds of source as a file:
+
+- **The registry first,** the reference's own, up to 3 attempts within 10 min, each attempt ended after 10 min. skopeo
+  does not stop a stalled transfer by its speed, so the 10 min alone bound it.
+- **The second source at once** after that, or after a copy that holds another digest: the Artifactory repository
+  `porelo-images`, read without a token, at `<mirror>/<registry>/<path>@sha256:<digest>`, tried by the same pauses until
+  the 15 min are spent. `PORELO_IMAGE_MIRROR` names another mirror, a host with an optional port and path; set empty,
+  it turns the second source off. A mirror on `localhost` or `127.0.0.1` is read without TLS, for a test's local
+  registry.
+- **The whole index** is copied (`skopeo copy --all --preserve-digests`), so the digest of the pin stays the digest of
+  what is kept; one platform would carry another.
+- **Checked by the archive itself,** never by skopeo's word: `index.json` must list the asked digest and no other, and
+  the blob of that name must hash to it. The copy is made in a folder of its own beside the archive and renamed into
+  place, so no reader sees half an archive.
+- **Kept, not fetched again:** an archive already in the directory that checks is taken and nothing is reached, and
+  skopeo need not be installed. A link in its place is no archive: it is replaced by the fetched file, and what it
+  pointed at is left alone.
+- **No credential** is read or passed (`--src-no-creds`).
+
+`load` checks the archive again and then loads it:
+
+- **podman** keeps the index's digest, so `<repository>@sha256:<digest>` answers, which `load` checks and fails
+  without. The loaded image has no name of its own, so `--tag` gives it the one a task asks for.
+- **docker** keeps it only where its image store is containerd's. In its classic store the load keeps the platform's
+  image under that image's own digest, so the digest reference does not answer; `load` says so and does not fail.
+
+Inside a snapshot, the recipe fetches each base image as root, loads it as the build user and removes the archives. The
+fetch goes through the machine's pull-through cache, which then holds every platform of the image, not only the
+machine's, since the whole index is copied.
+
 ## With the job's token
 
 On GitHub, a download from `https://github.com` goes with the job's token, so GitHub counts it against the job's own

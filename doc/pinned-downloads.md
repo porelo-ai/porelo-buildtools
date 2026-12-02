@@ -61,6 +61,34 @@ not an https address or not 64 hex digits. It fetches the archive with `pinned_f
 looks, in Maven's user home (`MAVEN_USER_HOME`) and in Gradle's (`GRADLE_USER_HOME`). A distribution
 already there is kept and nothing is fetched. It needs bash, curl, sha256sum, and unzip or tar.
 
+## Fetch a pinned image
+
+You want a container image pinned by its digest, from its registry or, when that fails, from the organization's
+Artifactory, kept for the next run. Name it `<registry>/<path>@sha256:<64 hex>`, with a tag before the `@` if you want
+one beside it; a tag alone is refused before anything is fetched.
+
+In a workflow, from your repository's copy of the `porelo-fetch` folder:
+
+```yaml
+- uses: ./.github/actions/porelo-fetch/image
+  with:
+      references: |
+          docker.io/library/ubuntu:24.04@sha256:<64 hex>
+      skopeo-version: <version>
+- run: bash .github/actions/porelo-fetch/porelo-image.sh load docker.io/library/ubuntu:24.04@sha256:<64 hex> "$RUNNER_TEMP/porelo-images"
+```
+
+In a script (bash, with `skopeo`; `load` needs podman or docker):
+
+- `porelo-image.sh fetch <reference> <directory>`: leaves `<directory>/<digest>.tar`, an OCI archive of the image's
+  whole index, or fails naming the image and both sources;
+- `porelo-image.sh load <reference> <directory> [--tag <name>]`: loads that archive into podman, else docker, and
+  gives it the name. Without `--tag` the name is the reference's own tag, if it has one.
+
+The action keeps the archives in `actions/cache`, keyed by the digests, and installs skopeo only where it is missing and
+the cache did not already hold every archive. `skopeo-version` is the package version `porelo-packages.sh install`
+installs; the install line is written against that script's call and does not run until it exists.
+
 ## Download from github.com with the job's token
 
 You want a download from `https://github.com` to count against the job's own limit, not the shared runner's. Set this

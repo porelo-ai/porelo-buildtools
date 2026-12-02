@@ -743,6 +743,18 @@ public final class Snapshots {
      */
     static final String PINNED_RULE = "pinned.sh";
 
+    /** The script that fetches and loads a pinned image by the rule, as built in. */
+    static final String IMAGE_TOOL = "porelo-image.sh";
+
+    /**
+     * Where a machine being prepared keeps the image script and the rule it sources, for every
+     * account.
+     */
+    static final String IMAGE_TOOL_DIR = "/usr/local/lib/porelo-fetch";
+
+    /** Where the archives of the pinned images lie while the snapshot is made. */
+    static final String IMAGE_ARCHIVES = "/var/cache/porelo-images";
+
     /** Where a machine being prepared keeps the rule while its steps run. */
     static final String PINNED_RULE_AT = "/root/porelo-pinned.sh";
 
@@ -783,6 +795,31 @@ public final class Snapshots {
                 + " <<'PORELO_PINNED_RULE'\n"
                 + resource(PINNED_RULE)
                 + "PORELO_PINNED_RULE";
+    }
+
+    /**
+     * A script fragment that puts the image script beside a copy of the rule, readable by every
+     * account, since the pulls load as the user that runs the images.
+     *
+     * @return The fragment, which also runs under sh.
+     */
+    static String imageTool() {
+        return "install -d -m 0755 "
+                + IMAGE_TOOL_DIR
+                + "\ninstall -m 0644 "
+                + PINNED_RULE_AT
+                + " "
+                + IMAGE_TOOL_DIR
+                + "/pinned.sh\ncat > "
+                + IMAGE_TOOL_DIR
+                + "/"
+                + IMAGE_TOOL
+                + " <<'PORELO_IMAGE_TOOL'\n"
+                + resource(IMAGE_TOOL)
+                + "PORELO_IMAGE_TOOL\nchmod 0644 "
+                + IMAGE_TOOL_DIR
+                + "/"
+                + IMAGE_TOOL;
     }
 
     private static String resource(String name) {
@@ -882,8 +919,9 @@ public final class Snapshots {
                 .replace("@PULLS@", pulls(contents.images()))
                 .replace("@CACHED@", cached(contents.images()))
                 .replace("@USER@", USER)
-                // Last, so that no other placeholder is looked for in the rule.
-                .replace("@PINNED@", pinnedRule());
+                // Last, so that no other placeholder is looked for in the scripts.
+                .replace("@PINNED@", pinnedRule())
+                .replace("@IMAGE_TOOL@", imageTool());
     }
 
     /**
@@ -898,34 +936,50 @@ public final class Snapshots {
     private static String packages(String os) {
         if ("fedora".equals(os)) {
             return "dnf install -y -q podman nftables git curl gnupg2 ca-certificates "
-                    + "shadow-utils slirp4netns passt fuse-overlayfs crun dnsmasq "
+                    + "shadow-utils slirp4netns passt fuse-overlayfs crun dnsmasq skopeo "
                     + "gcc glibc-devel zlib-devel libstdc++-static unzip && dnf clean all";
         }
         // unzip for the Maven wrapper: without it, mvnw fetches the .tar.gz and refuses it against
         // the .zip's digest.
         return "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && "
                 + "apt-get install -y -qq podman nftables git curl gnupg ca-certificates "
-                + "uidmap slirp4netns passt fuse-overlayfs crun dnsmasq-base "
+                + "uidmap slirp4netns passt fuse-overlayfs crun dnsmasq-base skopeo "
                 + "build-essential zlib1g-dev unzip "
                 + "&& apt-get clean && rm -rf /var/lib/apt/lists/*";
     }
 
-    // By digest, then tagged by the name a task asks for: pulled by digest alone it has no name,
-    // and a task naming the tag would pull it again - whatever the tag names that day.
+    // Fetched by digest as an archive that keeps the index's digest, then loaded as the user that
+    // will run it and tagged
+    // by the name a task asks for: loaded by digest alone it has no name, and a task naming the tag
+    // would pull it
+    // again - whatever the tag names that day. The fetch goes through the machine's cache, which
+    // fills it.
     private static String pulls(List<Image> images) {
-        final StringBuilder out = new StringBuilder();
+        final String tool = "bash " + IMAGE_TOOL_DIR + "/" + IMAGE_TOOL;
+        final StringBuilder out = new StringBuilder("install -d -m 0755 " + IMAGE_ARCHIVES + "\n");
         for (final Image image : images) {
-            out.append("su - ")
-                    .append(USER)
-                    .append(" -c 'podman pull -q ")
-                    .append(image.pinned())
-                    .append(" && podman tag ")
+            out.append(tool)
+                    .append(" fetch ")
                     .append(image.pinned())
                     .append(' ')
+                    .append(IMAGE_ARCHIVES)
+                    .append("\nchmod -R a+rX ")
+                    .append(IMAGE_ARCHIVES)
+                    .append("\nsu - ")
+                    .append(USER)
+                    .append(" -c '")
+                    .append(tool)
+                    .append(" load ")
+                    .append(image.pinned())
+                    .append(' ')
+                    .append(IMAGE_ARCHIVES)
+                    .append(" --tag ")
                     .append(image.name())
                     .append("'\n");
         }
-        return out.toString().strip();
+        // The archives are only the way in: the store holds the images, and the snapshot stays
+        // small.
+        return out.append("rm -rf ").append(IMAGE_ARCHIVES).toString();
     }
 
     /**
@@ -1008,6 +1062,7 @@ public final class Snapshots {
             set -eu
             @PACKAGES@
             @PINNED@
+            @IMAGE_TOOL@
             bash -c '. /root/porelo-pinned.sh && pinned_fetch "$@"' fetch @DOWNLOAD@ @SHA256@ /tmp/graalvm.tar.gz
             mkdir -p @GRAALVM@
             tar -xzf /tmp/graalvm.tar.gz -C @GRAALVM@ --strip-components=1
@@ -1025,7 +1080,7 @@ public final class Snapshots {
                 /home/@USER@/.ssh/authorized_keys
             # The machine's image cache first, so that the pulls below go through it and fill it.
             @MIRROR@
-            # Pulled as the user that will run them: rootless podman keeps its own store.
+            # Loaded as the user that will run them: rootless podman keeps its own store.
             @PULLS@
             @CACHED@
             # Not merely present: a dnsmasq without nftset support opens nothing while

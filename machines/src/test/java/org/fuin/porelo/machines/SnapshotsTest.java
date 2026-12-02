@@ -96,28 +96,48 @@ class SnapshotsTest {
     }
 
     @Test
-    void pullsTheBaseImagesAsTheUserThatWillRunThem() {
-        // Rootless podman keeps its own store per user; pulled as root they would be invisible.
+    void loadsTheBaseImagesAsTheUserThatWillRunThem() {
+        // Rootless podman keeps its own store per user; loaded as root they would be invisible.
         assertThat(Snapshots.recipe("ubuntu", contents()))
                 .contains(
-                        "su - build -c 'podman pull -q docker.io/library/ubuntu@"
+                        "su - build -c 'bash /usr/local/lib/porelo-fetch/porelo-image.sh load"
+                                + " docker.io/library/ubuntu@"
                                 + UBUNTU
-                                + " && podman tag docker.io/library/ubuntu@"
-                                + UBUNTU
-                                + " docker.io/library/ubuntu:24.04'");
+                                + " /var/cache/porelo-images --tag docker.io/library/ubuntu:24.04'");
     }
 
     @Test
-    void pullsEachImageByItsDigestAndGivesItTheNameTasksAskFor() {
+    void fetchesEachImageByItsDigestAndGivesItTheNameTasksAskFor() {
         // By tag alone, two snapshots a week apart hold different bytes under one name; by digest
         // alone, a task naming the tag pulls it again.
         assertThat(Snapshots.recipe("fedora", contents()))
-                .contains("podman pull -q docker.io/library/alpine@" + ALPINE)
                 .contains(
-                        "podman tag docker.io/library/alpine@"
+                        "bash /usr/local/lib/porelo-fetch/porelo-image.sh fetch"
+                                + " docker.io/library/alpine@"
                                 + ALPINE
-                                + " docker.io/library/alpine:3.20")
-                .doesNotContain("podman pull -q docker.io/library/ubuntu:24.04");
+                                + " /var/cache/porelo-images")
+                .contains(
+                        "load docker.io/library/alpine@"
+                                + ALPINE
+                                + " /var/cache/porelo-images --tag docker.io/library/alpine:3.20")
+                .doesNotContain("podman pull")
+                .doesNotContain("docker.io/library/ubuntu:24.04@");
+    }
+
+    @Test
+    void carriesTheImageScriptAndTheRuleItSourcesWhereEveryAccountReadsThem() {
+        final String recipe = Snapshots.recipe("ubuntu", contents());
+
+        assertThat(recipe)
+                .contains(
+                        "install -m 0644 /root/porelo-pinned.sh /usr/local/lib/porelo-fetch/pinned.sh")
+                .contains("cat > /usr/local/lib/porelo-fetch/porelo-image.sh <<'PORELO_IMAGE_TOOL'")
+                .contains("porelo_image() {");
+        assertThat(recipe.indexOf("/usr/local/lib/porelo-fetch/pinned.sh"))
+                .as("the rule is in place before the fetches")
+                .isLessThan(recipe.indexOf("porelo-image.sh fetch docker.io/"));
+        assertThat(Snapshots.recipe("fedora", contents())).contains(" skopeo ");
+        assertThat(recipe).contains(" skopeo ");
     }
 
     @Test
@@ -153,7 +173,7 @@ class SnapshotsTest {
                 .contains("'location = \"127.0.0.1:5000\"' 'insecure = true'");
         assertThat(recipe.indexOf("porelo-mirror.service"))
                 .as("the cache is up before anything is pulled")
-                .isLessThan(recipe.indexOf("podman pull"));
+                .isLessThan(recipe.indexOf("porelo-image.sh fetch docker.io/"));
     }
 
     @Test
