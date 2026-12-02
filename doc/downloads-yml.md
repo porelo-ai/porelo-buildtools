@@ -45,7 +45,7 @@ Rules between the keys:
 - The second sources, `porelo-files` and `porelo-images`, are not named: a host is named where it is asked first.
 - `pins` may list several `{definition}` entries, one per module.
 
-## The five forms of a pin
+## The seven forms of a pin
 
 A pin is named where it already lives and never written a second time. Paths are relative to the repository, written
 with `/`, never absolute, never `..`, and never a link that leads out.
@@ -55,6 +55,8 @@ with `/`, never absolute, never `..`, and never a link that leads out.
 | `{file, key}` | A YAML file. `key` is dotted (`image.from`, `tools.shfmt`). The value is a mapping with `url` and `sha256`, or an image reference pinned by digest. |
 | `{file}` | A text file that holds exactly one pin: a line `<url> <sha256>`, or one image reference by digest, alone on a line or as a `FROM <image>@sha256:...` line of a Dockerfile or Containerfile. Blank lines, `#` comments and every line that is none of these (a `RUN`, say) are ignored; none found is refused too. A `FROM` of an earlier stage of the same file or of `scratch` is no pin. Two or more pins are refused, naming each with its line. |
 | `{file, url, sha256}` | A Java properties file; `url` and `sha256` name the two properties (`distributionUrl` and `distributionSha256Sum` in `.mvn/wrapper/maven-wrapper.properties` and `gradle-wrapper.properties`). The reader unescapes `https\://` as `java.util.Properties` does. |
+| `{pom, url, sha256}` | A pom whose properties make the address: `url` is the address with each `${property}` of that pom, `sha256` names the property holding the digest. At least one `${property}`; an unknown one, or one whose value holds another, is refused. |
+| `{pom, image}` | The same for an image: `image: "${check.image}@${check.image.digest}"`, pinned by digest once filled in. |
 | `{definition: <module>}` or `{definition: <module>, file: <path>}` | The module's directory, `.` for the root module. Every artifact with a digest in the module's filtered agent definition (`porelo.release.definition` in its pom, under `target/classes`; or, for a module whose pom has no such property, the optional `file`, a path relative to the module that names the filtered definition itself, under the same path rules), read by the reader `check-pin` uses, so a pin an update workflow moved is copied as moved. The definition must be built first; otherwise the command is unanswered, never empty. |
 | `{url, sha256}` | The pin itself, only where no other file holds it (a constant in Java, for example). |
 

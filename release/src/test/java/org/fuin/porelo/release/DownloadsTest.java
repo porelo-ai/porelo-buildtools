@@ -347,6 +347,56 @@ class DownloadsTest {
         assertThat(pins.files().getFirst().sha256()).isEqualTo(DIGEST);
     }
 
+    // Prevents pins a pom builds from its properties from being written a second time, where an
+    // update moves one and not the other.
+    @Test
+    void readsAFileAndAnImageFromAPomsProperties() throws Stop, IOException {
+        write(
+                "check/pom.xml",
+                "<project><artifactId>a</artifactId><version>1</version><properties><n.v>1.2</n.v><n.d>"
+                        + DIGEST
+                        + "</n.d><i>docker.io/library/ubuntu:26.04</i><i.digest>sha256:"
+                        + DIGEST
+                        + "</i.digest><nested>${n.v}</nested></properties></project>");
+
+        final Downloads.Pins pins =
+                resolve(
+                        "      - {pom: check/pom.xml, url:"
+                                + " \"https://example.org/v${n.v}/n-${n.v}.tgz\", sha256: n.d}\n"
+                                + "      - {pom: check/pom.xml, image: \"${i}@${i.digest}\"}\n");
+
+        assertThat(pins.files().getFirst().source().toString())
+                .isEqualTo("https://example.org/v1.2/n-1.2.tgz");
+        assertThat(pins.files().getFirst().sha256()).isEqualTo(DIGEST);
+        assertThat(pins.images().getFirst().reference())
+                .isEqualTo("docker.io/library/ubuntu:26.04@sha256:" + DIGEST);
+    }
+
+    // Prevents a property that is gone, or a template that is none, from naming another download.
+    @Test
+    void refusesAPomTemplateThatDoesNotResolve() throws IOException {
+        write(
+                "pom.xml",
+                "<project><artifactId>a</artifactId><version>1</version><properties><v>1</v><nested>${v}</nested><d>"
+                        + DIGEST
+                        + "</d></properties></project>");
+
+        for (final String pin :
+                List.of(
+                        "url: \"https://example.org/${gone}.tgz\", sha256: d",
+                        "url: \"https://example.org/${v}.tgz\", sha256: gone",
+                        "url: \"https://example.org/${nested}.tgz\", sha256: d",
+                        "url: \"https://example.org/${v.tgz\", sha256: d",
+                        "url: \"https://example.org/fixed.tgz\", sha256: d",
+                        "image: \"docker.io/library/a:${v}\"")) {
+            assertThatThrownBy(() -> resolve("      - {pom: pom.xml, " + pin + "}\n"))
+                    .as(pin)
+                    .isInstanceOf(Stop.class)
+                    .hasMessageMatching(
+                            "(?s).*(declares no gone|becomes|names no|without @sha256:).*");
+        }
+    }
+
     // Prevents a property that was renamed from being skipped quietly.
     @Test
     void refusesAPropertyTheFileNoLongerHolds() throws IOException {

@@ -104,7 +104,7 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
      */
     record Exempt(String file, String reason) {}
 
-    /** Where one pin lives: one of five forms. */
+    /** Where one pin lives: one of seven forms. */
     sealed interface PinRef {}
 
     /**
@@ -130,6 +130,23 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
      * @param sha256 the property holding the digest
      */
     record Property(String file, String url, String sha256) implements PinRef {}
+
+    /**
+     * A file whose address a pom's properties are put into.
+     *
+     * @param pom the pom
+     * @param url the address with at least one <code>${property}</code>
+     * @param sha256 the property holding the digest
+     */
+    record PomFile(String pom, String url, String sha256) implements PinRef {}
+
+    /**
+     * An image whose reference a pom's properties are put into.
+     *
+     * @param pom the pom
+     * @param image the reference with at least one <code>${property}</code>
+     */
+    record PomImage(String pom, String image) implements PinRef {}
 
     /**
      * Every artifact with a digest in a module's filtered agent definition.
@@ -197,6 +214,8 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
     private static final Pattern FROM =
             Pattern.compile("(?i)^\\s*FROM\\s+(?:--\\S+\\s+)*(\\S+)(?:\\s+AS\\s+(\\S+))?\\s*$");
 
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z0-9._-]+)}");
+
     private static final Pattern SEGMENT = Pattern.compile("[A-Za-z0-9._@+-]+");
 
     private static final List<String> FORMS =
@@ -204,6 +223,8 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
                     "{file, key}",
                     "{file}",
                     "{file, url, sha256}",
+                    "{pom, url, sha256}",
+                    "{pom, image}",
                     "{definition}",
                     "{definition, file}",
                     "{url, sha256}");
@@ -365,6 +386,18 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
                     property(pin.get("url"), origin, where + ".url"),
                     property(pin.get("sha256"), origin, where + ".sha256"));
         }
+        if (keys.equals(Set.of("pom", "url", "sha256"))) {
+            final Map<String, Object> pin = strings(map, origin, where);
+            return new PomFile(
+                    path(pin.get("pom"), origin, where + ".pom"),
+                    template(pin.get("url"), origin, where + ".url"),
+                    property(pin.get("sha256"), origin, where + ".sha256"));
+        }
+        if (keys.equals(Set.of("pom", "image"))) {
+            return new PomImage(
+                    path(map.get("pom"), origin, where + ".pom"),
+                    template(map.get("image"), origin, where + ".image"));
+        }
         if (keys.equals(Set.of("definition")) || keys.equals(Set.of("definition", "file"))) {
             final Object module = map.get("definition");
             return new Definition(
@@ -396,6 +429,31 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
         final Map<String, Object> result = new LinkedHashMap<>();
         map.forEach((key, value) -> result.put(String.valueOf(key), value));
         return result;
+    }
+
+    /** A text with a pom's property in it: without one, the pin would be written twice. */
+    private static String template(@Nullable Object value, String origin, String where)
+            throws Stop {
+        final String text = text(value, origin, where);
+        if (!PLACEHOLDER.matcher(text).find()) {
+            throw fault(origin, where, "is " + text + ", which names no ${property}");
+        }
+        return text;
+    }
+
+    /** The template with each property's value, which is taken as it stands. */
+    private static String filled(Pom pom, String template) throws Stop {
+        final Matcher placeholder = PLACEHOLDER.matcher(template);
+        final StringBuilder result = new StringBuilder();
+        while (placeholder.find()) {
+            placeholder.appendReplacement(
+                    result, Matcher.quoteReplacement(pom.required(placeholder.group(1))));
+        }
+        placeholder.appendTail(result);
+        if (result.indexOf("$") >= 0) {
+            throw Stop.refused(pom.file() + ": " + template + " becomes " + result);
+        }
+        return result.toString();
     }
 
     private static String property(@Nullable Object value, String origin, String where)
@@ -583,6 +641,20 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
                                 held(properties, property.url(), file),
                                 held(properties, property.sha256(), file),
                                 file));
+            }
+            case PomFile pinned -> {
+                final Path file = inside(root, pinned.pom());
+                final Pom pom = Pom.read(file);
+                files.add(
+                        PinnedMirror.pin(
+                                what,
+                                filled(pom, pinned.url()),
+                                pom.required(pinned.sha256()),
+                                file));
+            }
+            case PomImage pinned -> {
+                final Path file = inside(root, pinned.pom());
+                images.add(image(what, filled(Pom.read(file), pinned.image()), file));
             }
             case Definition definition -> {
                 for (final Pinned.Artifact artifact :
