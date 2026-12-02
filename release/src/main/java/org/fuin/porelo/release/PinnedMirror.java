@@ -182,6 +182,35 @@ final class PinnedMirror {
         return List.copyOf(pins);
     }
 
+    /**
+     * Every pin of a repository: the ones this repository's own program reads (only a
+     * porelo-buildtools checkout has one) and the ones its {@code downloads.yml} names, a file both
+     * name once.
+     *
+     * @param root the repository
+     * @return the files and images to copy
+     * @throws Stop refused when neither source exists or one is malformed
+     */
+    static Downloads.Pins collect(Path root) throws Stop {
+        final boolean own = Files.isRegularFile(root.resolve("machines").resolve("pom.xml"));
+        final boolean named = Files.isRegularFile(root.resolve(Downloads.FILE));
+        if (!own && !named) {
+            throw Stop.refused(root + " has no " + Downloads.FILE + " and no pins of its own");
+        }
+        final List<Pin> files = new ArrayList<>(own ? pins(root) : List.of());
+        final List<Downloads.Image> images = new ArrayList<>();
+        if (named) {
+            final Downloads.Pins resolved = Downloads.read(root).resolve(root);
+            for (final Pin pin : resolved.files()) {
+                if (files.stream().noneMatch(held -> held.target().equals(pin.target()))) {
+                    files.add(pin);
+                }
+            }
+            images.addAll(resolved.images());
+        }
+        return new Downloads.Pins(List.copyOf(files), List.copyOf(images));
+    }
+
     private static String read(Path file) throws Stop {
         try {
             return Files.readString(file);
@@ -198,7 +227,7 @@ final class PinnedMirror {
         return matcher.group(1);
     }
 
-    private static Pin pin(String what, String url, String sha256, Path file) throws Stop {
+    static Pin pin(String what, String url, String sha256, Path file) throws Stop {
         final URI source;
         try {
             source = URI.create(url);

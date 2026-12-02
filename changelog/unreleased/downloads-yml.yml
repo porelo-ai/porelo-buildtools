@@ -1,0 +1,2 @@
+title: "A repository names every outside host its builds fetch from in `downloads.yml` (`doc/downloads-yml.md`), read strictly by `porelo-release` with each pin named where it lives - a YAML key, a line of a text file, a Java properties file, a module's built agent definition or, where no file holds it, the pin itself - and `pinned-mirror` copies what those pins name, files to `porelo-files` and images through an image mirror that is not wired in yet and so ends unanswered."
+type: added

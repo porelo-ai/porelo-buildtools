@@ -8,6 +8,7 @@ nav:
     - Test machines in detail: machines-details.md
     - Pinned downloads: pinned-downloads.md
     - Pinned downloads in detail: pinned-downloads-details.md
+    - The downloads.yml form: downloads-yml.md
     - Publishing: publishing.md
     - Publishing in detail: publishing-details.md
     - The stories library: stories.md

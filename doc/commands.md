@@ -7,7 +7,7 @@ Every command of the build tools in detail: what it reads, what it refuses and w
 | Artifact | Commands |
 |---|---|
 | `porelo-machines` | `sweep`, `snapshot`, `acceptance`, `lease`, `jdk`, `musl` |
-| `porelo-release` | `check-actions`, `check-workflows`, `check-shared`, `check-citations`, `check-commits`, `check-doc-site`, `check-readmes`, `check-releases`, `check-deploy`, `check-linkage`, `check-package-version`, `third-party-notices`, `prune-snapshots`, `pinned-mirror`, `check-pin`, `check-providers`, `add-fetched-cli`, `compare-bills`, `update`, … |
+| `porelo-release` | `check-actions`, `check-workflows`, `check-shared`, `check-citations`, `check-commits`, `check-doc-site`, `check-readmes`, `check-releases`, `check-deploy`, `check-linkage`, `check-package-version`, `third-party-notices`, `prune-snapshots`, `pinned-mirror`, `check-fetches`, `check-pin`, `check-providers`, `add-fetched-cli`, `compare-bills`, `update`, … |
 | `porelo-json` | none: the JSON reader and writer `porelo-release` and `porelo-machines` share, and `porelo`'s `dist/package-check` reads |
 
 See [test machines](machines.md) for requests by kind, credentials, and cleanup.
@@ -55,7 +55,8 @@ Writes and moves:
 - records an agent's pinned CLI artifacts in the package's bill;
 - moves named pins;
 - deletes old snapshot packages from Artifactory (`prune-snapshots`);
-- fills the organization's Artifactory with every file this repository pins (`pinned-mirror`).
+- fills the organization's Artifactory with every file this repository pins (`pinned-mirror`), the pins named in `downloads.yml` included ([its form](downloads-yml.md));
+- refuses a bare fetch outside the shared scripts (`check-fetches`).
 
 ## What `check-citations` reads
 

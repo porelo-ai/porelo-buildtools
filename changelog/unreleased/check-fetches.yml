@@ -1,0 +1,2 @@
+title: "The new `porelo-release check-fetches` refuses a bare `curl`, `wget`, `apt-get install|update`, `dnf install`, `docker pull`, `podman pull` or `skopeo copy` in a repository's workflows, actions, `build/`, Containerfiles and `porelo.yml`, and Ansible's `get_url`, `uri` and `apt` in the directories `downloads.yml` names under `check:`, letting through the shared scripts and the files it exempts with a reason, and fails when it searched nothing."
+type: added

@@ -1,0 +1,338 @@
+package org.fuin.porelo.release;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * {@code check-fetches}: which commands are bare fetches, which files are searched, what passes.
+ */
+class CheckFetchesTest {
+
+    @TempDir Path dir;
+
+    private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+    private final ByteArrayOutputStream err = new ByteArrayOutputStream();
+
+    private static List<String> rules(String text) {
+        return CheckFetches.scan(text, false).stream().map(CheckFetches.Finding::rule).toList();
+    }
+
+    private void write(String name, String text) throws IOException {
+        final Path file = dir.resolve(name);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, text);
+    }
+
+    private int check() {
+        return new CheckFetches(
+                        new PrintStream(out, true, StandardCharsets.UTF_8),
+                        new PrintStream(err, true, StandardCharsets.UTF_8))
+                .check(dir);
+    }
+
+    private String errors() {
+        return err.toString(StandardCharsets.UTF_8);
+    }
+
+    private void repository(String downloads) throws IOException {
+        write("downloads.yml", downloads);
+    }
+
+    // Prevents each refused program from being missed.
+    @Test
+    void refusesEveryBareFetchProgram() {
+        assertThat(rules("curl -fsSL https://example.org/f")).containsExactly("curl");
+        assertThat(rules("wget https://example.org/f")).containsExactly("wget");
+        assertThat(rules("apt-get install -y x")).containsExactly("apt-get install");
+        assertThat(rules("apt-get -o Dpkg::Options=x update")).containsExactly("apt-get update");
+        assertThat(rules("dnf -y install x")).containsExactly("dnf install");
+        assertThat(rules("docker pull x@sha256:1")).containsExactly("docker pull");
+        assertThat(rules("podman pull x")).containsExactly("podman pull");
+        assertThat(rules("podman image pull x")).containsExactly("podman image pull");
+        assertThat(rules("skopeo copy docker://a docker://b")).containsExactly("skopeo copy");
+    }
+
+    // Prevents a fetch hidden behind a prefix, a path, a pipe or a substitution.
+    @Test
+    void findsAFetchBehindPrefixesPathsPipesAndSubstitutions() {
+        for (final String line :
+                List.of(
+                        "sudo curl x",
+                        "sudo -E -u root curl x",
+                        "env A=1 curl x",
+                        "sudo env A=1 wget x",
+                        "FOO=1 curl x",
+                        "/usr/bin/curl x",
+                        "\\curl x",
+                        "timeout 30 curl x",
+                        "nohup curl x &",
+                        "echo a | curl x",
+                        "echo a && curl x",
+                        "false || curl x",
+                        "echo a; curl x",
+                        "x=$(curl x)",
+                        "echo \"$(curl x)\"",
+                        "echo `curl x`",
+                        "(curl x)",
+                        "if curl x; then :; fi",
+                        "bash -c 'curl x'",
+                        "sh -ec \"wget x\"",
+                        "RUN curl x",
+                        "run: curl x",
+                        "- run: curl x",
+                        "run: \"curl x\"",
+                        "RUN [\"curl\", \"x\"]")) {
+            assertThat(rules(line)).as(line).hasSize(1);
+        }
+    }
+
+    // Prevents a continued line from hiding its command, and reports where the command starts.
+    @Test
+    void findsAFetchAfterALineContinuationAtTheLineItStartsOn() {
+        final List<CheckFetches.Finding> findings =
+                CheckFetches.scan("echo start\nset -e \\\n  && curl \\\n  -fsSL x\n", false);
+
+        assertThat(findings)
+                .singleElement()
+                .satisfies(
+                        finding -> {
+                            assertThat(finding.line()).isEqualTo(2);
+                            assertThat(finding.command()).startsWith("curl -fsSL x");
+                        });
+    }
+
+    // Prevents a word that only names a fetch from being refused.
+    @Test
+    void lettsAWordThatOnlyNamesAFetchPass() {
+        for (final String line :
+                List.of(
+                        "# curl x",
+                        "echo curl x",
+                        "echo \"curl x\"",
+                        "echo 'apt-get install x'",
+                        "printf '%s' \"docker pull\"",
+                        "pinned_fetch https://example.org/f abc file",
+                        "x --curl",
+                        "command -v curl",
+                        "which curl",
+                        "apt-get remove x",
+                        "apt-get -y -qq purge curl",
+                        "dnf remove curl",
+                        "docker run curlimages/curl",
+                        "docker images",
+                        "podman load -i a.tar",
+                        "skopeo inspect docker://x",
+                        "name: install curl",
+                        "- curl",
+                        "run: |",
+                        "echo x # curl y",
+                        "grep -q curl file",
+                        "if: ${{ a && b }}",
+                        "run: echo \"${{ github.event.curl }}\"")) {
+            assertThat(rules(line)).as(line).isEmpty();
+        }
+    }
+
+    // Prevents a heredoc's text from being read as commands.
+    @Test
+    void ignoresTheBodyOfAHeredoc() {
+        assertThat(rules("cat <<'EOF' > f\ncurl x\nEOF\ncurl y\n")).containsExactly("curl");
+    }
+
+    // Prevents the rule's own retry from being refused, and a hidden fetch from passing under it.
+    @Test
+    void acceptsADirectCallUnderPinnedRetryAndFindsOneInsideAFunction() {
+        assertThat(rules("pinned_retry --attempt 60 'the key' curl -fsSL https://example.org/k"))
+                .isEmpty();
+        assertThat(rules("pinned_retry 'the list' apt-get update")).isEmpty();
+        assertThat(rules("fetch_all() {\n  curl -fsSL x\n}\npinned_retry 'all' fetch_all\n"))
+                .containsExactly("curl");
+        assertThat(rules("pinned_retry a curl x | curl y")).containsExactly("curl");
+    }
+
+    // Prevents Ansible's fetching modules from passing in a directory that is named.
+    @Test
+    void refusesAnsibleFetchingModulesOnlyWhereAsked() {
+        final String tasks =
+                "- name: a\n  ansible.builtin.get_url:\n    url: x\n- uri:\n    url: y\n"
+                        + "- name: c\n  apt:\n    name: z\n- name: d\n  ansible.builtin.apt:\n    name: z\n"
+                        + "# get_url:\n- name: e\n  apt_key:\n    url: q\n";
+
+        assertThat(CheckFetches.scan(tasks, true))
+                .extracting(CheckFetches.Finding::rule)
+                .containsExactly(
+                        "Ansible ansible.builtin.get_url",
+                        "Ansible uri",
+                        "Ansible apt",
+                        "Ansible ansible.builtin.apt");
+        assertThat(CheckFetches.scan(tasks, false)).isEmpty();
+    }
+
+    // Prevents a planted curl in a workflow from passing, and names file, line and command.
+    @Test
+    void refusesAPlantedCurlInAWorkflowNamingFileLineAndCommand() throws IOException {
+        repository("hosts: []\n");
+        write(
+                ".github/workflows/build.yml",
+                "jobs:\n  b:\n    steps:\n      - run: |\n          echo ok\n          curl -fsSL https://example.org/x\n");
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors())
+                .contains(
+                        ".github/workflows/build.yml:6: bare curl: curl -fsSL https://example.org/x");
+    }
+
+    // Prevents a planted get_url in a role from passing when roles is named, and from being
+    // searched when it is not.
+    @Test
+    void refusesAPlantedGetUrlInARoleWhenRolesIsNamed() throws IOException {
+        write(".github/workflows/build.yml", "jobs: {}\n");
+        write(
+                "roles/a/tasks/main.yml",
+                "- name: x\n  ansible.builtin.get_url:\n    url: https://example.org/x\n");
+        repository("hosts: []\n");
+
+        assertThat(check()).as("not named, not searched").isZero();
+
+        repository("hosts: []\ncheck: [roles]\n");
+        err.reset();
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors())
+                .contains("roles/a/tasks/main.yml:2: bare Ansible ansible.builtin.get_url");
+    }
+
+    // Prevents a directory whose only files are exempt from reading as one that holds nothing.
+    @Test
+    void countsADirectoryWhoseOnlyFilesAreExempt() throws IOException {
+        write(".github/workflows/w.yml", "run: echo ok\n");
+        write("roles/a/tasks/main.yml", "- ansible.builtin.get_url:\n    url: x\n");
+        repository(
+                "hosts: []\ncheck: [roles]\nexempt:\n  - {file: roles/a/tasks/main.yml, reason: a local address}\n");
+
+        assertThat(check()).as(errors()).isZero();
+    }
+
+    // Prevents each searched place from being skipped: the four of the form.
+    @Test
+    void searchesWorkflowsActionsBuildContainerfilesAndPoreloYml() throws IOException {
+        repository("hosts: []\n");
+        for (final String file :
+                List.of(
+                        ".github/workflows/w.yml",
+                        ".github/actions/a/action.yml",
+                        "build/step.sh",
+                        "images/Containerfile",
+                        "other/Dockerfile.dev",
+                        "porelo.yml")) {
+            write(file, "run: wget x\n");
+        }
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors().lines().filter(line -> line.contains("bare wget")).count())
+                .isEqualTo(6);
+    }
+
+    // Prevents the shared scripts from being refused for the fetch they exist to make.
+    @Test
+    void letsTheSharedScriptsAndExemptFilesThrough() throws IOException {
+        write(".github/actions/porelo-fetch/pinned.sh", "curl -fsSL x\n");
+        write(".github/workflows/w.yml", "run: echo ok\n");
+        write("porelo.yml", "image:\n  run: |\n    RUN curl x\n");
+        repository("hosts: []\nexempt:\n  - {file: porelo.yml, reason: cannot COPY}\n");
+
+        assertThat(check()).as(errors()).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8))
+                .contains("1 files searched, 0 bare fetches");
+    }
+
+    // Prevents an exemption of a file that is gone from outliving it.
+    @Test
+    void refusesAnExemptFileThatIsGone() throws IOException {
+        write(".github/workflows/w.yml", "run: echo ok\n");
+        repository("hosts: []\nexempt:\n  - {file: gone.sh, reason: x}\n");
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("exempt names gone.sh, which is no file");
+    }
+
+    // Prevents a check that reaches nothing from passing.
+    @Test
+    void failsWhenNothingIsSearchedOrANamedDirectoryHoldsNothing() throws IOException {
+        repository("hosts: []\n");
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("no file was searched");
+
+        write(".github/workflows/w.yml", "run: echo ok\n");
+        Files.createDirectories(dir.resolve("roles"));
+        repository("hosts: []\ncheck: [roles]\n");
+        err.reset();
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("roles, which holds no file to search");
+
+        repository("hosts: []\ncheck: [missing]\n");
+        err.reset();
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("missing, which is no directory");
+    }
+
+    // Prevents a repository without downloads.yml, or with a fault in it, from passing.
+    @Test
+    void failsClosedWithoutAReadableDownloadsFile() throws IOException {
+        write(".github/workflows/w.yml", "run: echo ok\n");
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("downloads.yml");
+
+        repository("hosts: []\nbogus: 1\n");
+        err.reset();
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("downloads.yml: bogus is no key of this form");
+    }
+
+    // Prevents a link from leading the search out of the repository.
+    @Test
+    void refusesALinkOutOfTheRepository() throws IOException {
+        final Path outside = Files.createTempDirectory("outside-");
+        try {
+            Files.writeString(outside.resolve("x.sh"), "echo marker\n");
+            write(".github/workflows/w.yml", "run: echo ok\n");
+            Files.createSymbolicLink(dir.resolve("build"), outside);
+            repository("hosts: []\n");
+
+            assertThat(check()).isEqualTo(Stop.REFUSED);
+            assertThat(errors()).contains("is a link out of the repository");
+        } finally {
+            Files.deleteIfExists(outside.resolve("x.sh"));
+            Files.deleteIfExists(outside);
+        }
+    }
+
+    // Prevents this repository's own files from holding a bare fetch.
+    @Tag("documents")
+    @Test
+    void thisRepositoryIsClean() {
+        final int code =
+                new CheckFetches(
+                                new PrintStream(out, true, StandardCharsets.UTF_8),
+                                new PrintStream(err, true, StandardCharsets.UTF_8))
+                        .check(Path.of(".."));
+
+        assertThat(code).as(errors()).isZero();
+    }
+}

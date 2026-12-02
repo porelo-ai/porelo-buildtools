@@ -48,7 +48,8 @@ public final class Main {
                     "check-snapshot-filter",
                     "prune-snapshots",
                     "artifactory",
-                    "pinned-mirror");
+                    "pinned-mirror",
+                    "check-fetches");
 
     private static int checkCitations(List<String> rest, PrintStream out, PrintStream err) {
         // An option, such as a directory of other checkouts, is no root to check.
@@ -333,6 +334,7 @@ public final class Main {
             case "prune-snapshots" -> pruneSnapshots(rest, out, err, env);
             case "artifactory" -> artifactory(rest, out, err, env);
             case "pinned-mirror" -> pinnedMirror(rest, out, err, env, web);
+            case "check-fetches" -> checkFetches(rest, out, err);
             default -> unknown(command, err);
         };
     }
@@ -407,9 +409,9 @@ public final class Main {
         if (rest.size() > 1 || (rest.size() == 1 && rest.getFirst().startsWith("--"))) {
             return usage(err, PinnedMirror.USAGE);
         }
-        final List<PinnedMirror.Pin> pins;
+        final Downloads.Pins pins;
         try {
-            pins = PinnedMirror.pins(Path.of(rest.isEmpty() ? "." : rest.getFirst()));
+            pins = PinnedMirror.collect(Path.of(rest.isEmpty() ? "." : rest.getFirst()));
         } catch (Stop ex) {
             err.println("::error::pinned-mirror: " + ex.getMessage());
             return ex.code();
@@ -418,13 +420,22 @@ public final class Main {
         if (artifactory == null) {
             return Stop.UNANSWERED;
         }
-        return PinnedMirror.of(
+        return Downloads.copy(
+                pins,
+                PinnedMirror.of(
                         artifactory,
                         web.askedAgain(Thread::sleep, err::println),
                         out,
                         err,
-                        Thread::sleep)
-                .run(pins);
+                        Thread::sleep),
+                Downloads.notWired(err));
+    }
+
+    private static int checkFetches(List<String> rest, PrintStream out, PrintStream err) {
+        if (rest.size() > 1 || (rest.size() == 1 && rest.getFirst().startsWith("--"))) {
+            return usage(err, "check-fetches [REPOSITORY ROOT, default .]");
+        }
+        return new CheckFetches(out, err).check(Path.of(rest.isEmpty() ? "." : rest.getFirst()));
     }
 
     static int checkLinkage(List<String> rest, PrintStream out, PrintStream err) {
