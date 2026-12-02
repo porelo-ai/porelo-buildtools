@@ -60,6 +60,9 @@ final class RegistryMirror implements Downloads.ImageMirror {
 
     private static final Pattern TAG = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}");
 
+    /** One upload's name: no slash, and no dots alone. */
+    private static final Pattern UPLOAD = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]*");
+
     private static final Pattern REGISTRY = Pattern.compile("[a-z0-9]+(?:[.-][a-z0-9]+)*");
 
     /** What the registry answered, its body bounded. */
@@ -329,16 +332,21 @@ final class RegistryMirror implements Downloads.ImageMirror {
                     if (started.status() / 100 != 2) {
                         throw refusal("POST", started);
                     }
-                    final URI location = located(started);
+                    // The bytes first, then the digest alone, as every registry client uploads.
+                    final Reply sent =
+                            send(
+                                    "PATCH",
+                                    located("POST", started, name),
+                                    HttpRequest.BodyPublishers.ofFile(blob.file()),
+                                    "application/octet-stream");
+                    if (sent.status() / 100 != 2) {
+                        throw refusal("PATCH", sent);
+                    }
+                    final URI location = located("PATCH", sent, name);
                     final String query = location.getRawQuery();
                     final URI target =
                             URI.create(location + (query == null ? "?" : "&") + "digest=" + digest);
-                    final Reply done =
-                            send(
-                                    "PUT",
-                                    target,
-                                    HttpRequest.BodyPublishers.ofFile(blob.file()),
-                                    "application/octet-stream");
+                    final Reply done = send("PUT", target, null, null);
                     if (done.status() / 100 != 2) {
                         throw refusal("PUT", done);
                     }
@@ -375,29 +383,48 @@ final class RegistryMirror implements Downloads.ImageMirror {
                 });
     }
 
-    /** The upload address the registry named, which must lie on the platform's own host. */
-    private URI located(Reply started) throws IOException {
-        final String header = started.headers().firstValue("Location").orElse("");
+    /**
+     * The upload address the registry named, below this image's uploads in the mirror's repository.
+     * Artifactory leaves the repository out of it, as a proxy before it would put it back, so it is
+     * put back here; any other address gets neither the token nor a byte.
+     */
+    private URI located(String method, Reply reply, String name) throws IOException {
+        final String said = method + " " + reply.address();
+        final String header = reply.headers().firstValue("Location").orElse("");
         if (header.isBlank()) {
-            throw new IOException("POST " + started.address() + " named no Location to upload to");
+            throw new IOException(said + " named no Location to upload to");
         }
         final URI location;
         try {
             // A fragment would swallow the digest query appended after it.
-            location = started.address().resolve(header.replaceFirst("#.*$", ""));
+            location = reply.address().resolve(header.replaceFirst("#.*$", ""));
         } catch (IllegalArgumentException ex) {
-            throw new IOException(
-                    "POST " + started.address() + " named a Location that is no address", ex);
+            throw new IOException(said + " named a Location that is no address", ex);
         }
         if (!sameOrigin(location)) {
             throw new IOException(
-                    "POST "
-                            + started.address()
+                    said
                             + " named a Location on another host, "
                             + clean(String.valueOf(location.getHost()))
                             + ", which the token is never sent to");
         }
-        return location;
+        final String path = String.valueOf(location.getRawPath());
+        final String uploads = name + "/blobs/uploads/";
+        final String own = address(name, "blobs/uploads/").getRawPath();
+        final String upload =
+                path.startsWith("/v2/" + uploads)
+                        ? path.substring(("/v2/" + uploads).length())
+                        : path.startsWith(own) ? path.substring(own.length()) : "";
+        if (!UPLOAD.matcher(upload).matches()) {
+            throw new IOException(
+                    said
+                            + " named a Location outside the repository, "
+                            + clean(path)
+                            + ", which the token is never sent to");
+        }
+        final String query = location.getRawQuery();
+        return URI.create(
+                address(name, "blobs/uploads/" + upload) + (query == null ? "" : "?" + query));
     }
 
     private boolean sameOrigin(URI other) {

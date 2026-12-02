@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -55,7 +56,7 @@ class RegistryMirrorTest {
     private static final Pattern OBJECT =
             Pattern.compile(API + "(.+)/(manifests|blobs)/(sha256:[0-9a-f]{64})");
 
-    private static final Pattern UPLOAD = Pattern.compile(API + "(.+)/blobs/uploads/([a-z0-9]*)");
+    private static final Pattern UPLOAD = Pattern.compile(API + "(.+)/blobs/uploads/([a-z0-9.]*)");
 
     @TempDir Path dir;
 
@@ -123,6 +124,9 @@ class RegistryMirrorTest {
         elsewhere.stop(0);
     }
 
+    // What the last PATCH of an upload brought, until its PUT names the digest.
+    private byte @Nullable [] patched;
+
     private void answer(HttpExchange exchange) throws IOException {
         final String method = exchange.getRequestMethod();
         final String path = exchange.getRequestURI().getRawPath();
@@ -178,14 +182,24 @@ class RegistryMirrorTest {
                             "Location",
                             location != null
                                     ? location
-                                    : API + upload.group(1) + "/blobs/uploads/u1");
+                                    // As Artifactory names it: without the repository's key.
+                                    : "/v2/" + upload.group(1) + "/blobs/uploads/u1.patch");
+            exchange.sendResponseHeaders(202, -1);
+        } else if (upload.matches() && method.equals("PATCH")) {
+            patched = body;
+            exchange.getResponseHeaders()
+                    .add("Location", "/v2/" + upload.group(1) + "/blobs/uploads/u1.patch");
             exchange.sendResponseHeaders(202, -1);
         } else if (upload.matches() && method.equals("PUT")) {
             final String digest = query == null ? "" : query.replaceFirst(".*digest=", "");
-            if (!("sha256:" + sha(body)).equals(digest)) {
+            final byte[] sent = patched;
+            patched = null;
+            final String length = exchange.getRequestHeaders().getFirst("Content-Length");
+            if (sent == null || !"0".equals(length) || !("sha256:" + sha(sent)).equals(digest)) {
                 exchange.sendResponseHeaders(400, -1);
             } else {
-                blobs.put(digest, body);
+                blobs.put(digest, sent);
+                exchange.getResponseHeaders().add("Docker-Content-Digest", digest);
                 exchange.sendResponseHeaders(201, -1);
             }
         } else {
@@ -727,5 +741,28 @@ class RegistryMirrorTest {
 
         assertThat(code).as(errors()).isZero();
         assertThat(blobs).as("both blobs arrived under their digests").hasSize(2);
+    }
+
+    // Prevents the token or a blob from going to an address of the platform that is not the
+    // mirror's
+    // own repository.
+    @Test
+    void aLocationOutsideTheRepositoryNeverSeesTheToken() throws Exception {
+        for (final String path :
+                List.of(
+                        "/v2/other/blobs/uploads/u1",
+                        "/artifactory/api/docker/other/v2/" + NAME + "/blobs/uploads/u1",
+                        API + NAME + "/blobs/uploads/../../../../../x",
+                        "/artifactory/other/u1")) {
+            log.clear();
+            location = path;
+
+            final int code = copy(script(), single().tar(false), single().top);
+
+            assertThat(code).as(path).isEqualTo(Stop.REFUSED);
+            assertThat(log)
+                    .as(path)
+                    .noneMatch(call -> call.startsWith("PATCH ") || call.startsWith("PUT "));
+        }
     }
 }
