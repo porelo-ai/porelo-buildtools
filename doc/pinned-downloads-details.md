@@ -30,7 +30,8 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
 
 ### The other caches
 
-- **The wrapper's Maven**, shfmt and the GraalVM keep their keys; the wrapper's is saved once the wrapper ran.
+- **The wrapper's Maven**, shfmt and the GraalVM keep their keys; the wrapper's is saved once
+  `wrapper-dist.sh` placed it.
 
 ### The `prune` job
 
@@ -92,12 +93,12 @@ When a file must be fetched:
 - **Only an answer that may be better next time** is tried again: a 5xx, or a connection that could not be made,
   timed out or broke off. A 4xx, a refused certificate, a full disk and a wrong digest are not asked again at the same
   source.
-- **A command whose failure does not say why**, such as the wrapper's Maven, is run again on any failure by the same
-  pauses and deadline. It runs in a subshell under `set -e`, so a function given stops at its first failing
+- **A command whose failure does not say why**, such as a tool that downloads on its first run, is run again on any
+  failure by the same pauses and deadline. It runs in a subshell under `set -e`, so a function given stops at its first failing
   command, as long as `pinned_retry` is a statement of its own and not a condition.
-- **One attempt ends** when no connection stands after 30 s, when less than 1 KiB/s comes for 60 s, or after 10 min, so a
-  host that accepts and never answers costs an attempt, not the job's timeout. `PinnedRetry.ATTEMPT`, `STALL_BYTES` and
-  `STALL` are the numbers in Java.
+- **One attempt ends** when no connection stands after 30 s, when less than 1 KiB/s comes for 60 s, or after 10 min, so
+  a host that accepts and never answers costs an attempt, not the job's timeout. `PinnedRetry.ATTEMPT`, `STALL_BYTES`
+  and `STALL` are the numbers in Java.
 - **A command that outlasts its attempt** is ended, then killed with its whole process group: a process left behind that
   holds the step's output open would keep the job waiting.
 
@@ -110,10 +111,30 @@ A test holds the two to the same numbers. A script that fetches something pinned
 
 - `pinned_fetch <url> <sha256> <file>`: keeps a file already in place that matches, fetches it otherwise, over HTTPS
   only;
-- `pinned_retry [--attempt <seconds>] <what> <command>...`: for a fetch it does not make itself, such as the wrapper's
-  Maven.
+- `pinned_retry [--attempt <seconds>] <what> <command>...`: for a fetch it does not make itself, such as a tool
+  that downloads on its first run.
 
 What the two say goes to standard error, so it reaches the log when the command's own output is discarded.
+
+## The wrapper's distribution
+
+`wrapper-dist.sh` fetches the distribution a wrapper pins by `pinned_fetch`, so it has the rule's pauses, its stall
+limit and the mirror, and places it in one step where the wrapper looks:
+
+- **Maven:** `mvnw` looks for the unpacked Maven in
+  `<MAVEN_USER_HOME>/wrapper/dists/<name without -bin>/<hash>/`, the hash being the Java `String.hashCode` of
+  the address in hex, computed as `mvnw` does, with `MVNW_REPOURL` put in.
+  The archive, a zip or a tar.gz, is unpacked in a folder beside that place, and the folder holding `bin/mvn` is
+  renamed into it with `mvnw.url`, as `mvnw` leaves it.
+- **Gradle:** the wrapper looks in `<GRADLE_USER_HOME>/wrapper/dists/<name>/<hash>/` for the unpacked
+  folder and the marker `<name>.zip.ok`, the hash being the base 36 of the address's MD5. Gradle deletes the archive
+  once it is unpacked, so none is left. A `distributionBase`, `distributionPath`, `zipStoreBase` or `zipStorePath`
+  other than the default fails, since the place would not be the one computed.
+- **Whole or not at all:** the folder is built beside its place and renamed, so a failure leaves none of it. An entry
+  that is absolute, holds `..` or is a link makes the archive refused.
+- **Already there:** a distribution in place is kept and nothing is fetched. The cache of the `wrapper` folder there is kept as
+  before.
+- **A pin's address** may hold properties escapes, such as `https\://`, and spaces around `=`.
 
 ## From the mirror when the source fails
 

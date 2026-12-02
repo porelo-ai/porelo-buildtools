@@ -1,0 +1,2 @@
+title: "`.github/actions/porelo-fetch/wrapper-dist.sh maven|gradle` fetches the Maven or Gradle wrapper's distribution by its pinned digest with the rule's retries, stall limit and mirror, and places it where the wrapper looks, so the `pinned-jdk` action no longer relies on the wrapper's own download; `check-shared` holds the script."
+type: added

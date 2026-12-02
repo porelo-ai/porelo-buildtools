@@ -76,8 +76,8 @@ runs:
               # file by the server's Last-Modified, and the touch above already changed every restored file's status.
               touch "$HOME/.m2/porelo-cache-restored"
 
-        # The wrapper's Maven, fetched once per pin: without it every job fetched it with one wget and no retry, and a
-        # single network hiccup failed a Build (2026-11-06). Saved once the wrapper ran, below.
+        # The wrapper's Maven, placed once per pin by wrapper-dist.sh and kept here, so a job fetches it only on a miss.
+        # Saved once placed, below.
         - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           id: wrapper-cache
           with:
@@ -121,15 +121,14 @@ runs:
           shell: bash
           run: |
               set -eu
-              . "$GITHUB_ACTION_PATH/../porelo-fetch/pinned.sh"
               if [ -z "${JAVA_HOME_25_X64:-}" ]; then
                   echo "::error::this runner has no Java 25 to install the pinned GraalVM with (JAVA_HOME_25_X64)"
                   exit 1
               fi
               export JAVA_HOME="$JAVA_HOME_25_X64"
-              # The wrapper fetches its Maven once, checks it against distributionSha256Sum and installs it only whole, so
-              # asking it again after a failed fetch is a retry; a cached one answers at once.
-              pinned_retry "the wrapper's Maven" ./mvnw -B -q --version >/dev/null
+              # The wrapper's Maven is a pinned file, fetched by the one rule with the mirror second and placed where
+              # mvnw looks, so mvnw fetches nothing itself; one already there is kept.
+              bash "$GITHUB_ACTION_PATH/../porelo-fetch/wrapper-dist.sh" maven
               ./mvnw -B -q -s settings.xml -pl machines -am install -DskipTests
               ./mvnw -B -q -s settings.xml -pl machines dependency:build-classpath \
                   -Dmdep.outputFile=target/jdk-cp.txt

@@ -33,17 +33,33 @@ You want a script to download a file by its digest, by the same rule as every Bu
 
 - `pinned_fetch <url> <sha256> <file>`: keeps a file already in place that matches, fetches it otherwise, over HTTPS
   only;
-- `pinned_retry [--attempt <seconds>] <what> <command>...`: for a fetch it does not make itself, such as the wrapper's
-  Maven. Each attempt is ended after the seconds, 600 unless you name others, with all it started.
+- `pinned_retry [--attempt <seconds>] <what> <command>...`: for a fetch it does not make itself, such as a tool
+  that downloads on its first run. Each attempt is ended after the seconds, 600 unless you name others, with all it
+  started.
 
 A function you give `pinned_retry` runs in a subshell, so it sees your functions and variables. It stops at its first
 failing command as long as `pinned_retry` is a statement of its own and not a condition. A secret it pipes into a
 command comes from a variable, never from `pinned_retry`'s standard input, which the first attempt would use up.
 
 `pinned.sh` lies in `.github/actions/porelo-fetch/`, a folder a repository copies whole and unchanged from
-porelo-buildtools. It needs bash, curl, sha256sum and timeout, so it runs on a runner, in a VM and in a container.
+porelo-buildtools. It needs bash, curl and sha256sum, so it runs on a runner, in a VM and in a container.
 
 What the two say goes to standard error, so it reaches the log.
+
+## Place the wrapper's distribution
+
+You want a Maven or Gradle wrapper to find its distribution already in place, fetched by the same rule and with the
+mirror second, since a wrapper's own download has no retry, no mirror and no stall limit:
+
+```
+.github/actions/porelo-fetch/wrapper-dist.sh maven|gradle [<project directory>]
+```
+
+It reads `distributionUrl` and `distributionSha256Sum` from `.mvn/wrapper/maven-wrapper.properties` or
+`gradle/wrapper/gradle-wrapper.properties`, and fails naming the file and the key when one is missing, given twice,
+not an https address or not 64 hex digits. It fetches the archive with `pinned_fetch` and places it where the wrapper
+looks, in Maven's user home (`MAVEN_USER_HOME`) and in Gradle's (`GRADLE_USER_HOME`). A distribution
+already there is kept and nothing is fetched. It needs bash, curl, sha256sum, and unzip or tar.
 
 ## Download from github.com with the job's token
 

@@ -65,7 +65,7 @@ final class CheckShared {
 
     /** The files of {@link #FETCH}, all of them. */
     static final List<String> FETCH_FILES =
-            List.of("mirrors/debian.list", "mirrors/ubuntu.list", "pinned.sh");
+            List.of("mirrors/debian.list", "mirrors/ubuntu.list", "pinned.sh", "wrapper-dist.sh");
 
     /** Where on the class path the shared files of {@link #FETCH} are. */
     static final String SHARED_FETCH = "/org/fuin/porelo/release/porelo-fetch/";
