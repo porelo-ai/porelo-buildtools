@@ -443,10 +443,8 @@ public final class CheckFetches {
         if (shellOnly(line.toString()).length() < line.length()) {
             return false;
         }
-        int end = line.length();
-        while (end > 0 && (line.charAt(end - 1) == ' ' || line.charAt(end - 1) == '\t')) {
-            end--;
-        }
+        // A backslash before a blank escapes the blank, so the next line is a command of its own.
+        final int end = line.length();
         int slashes = 0;
         while (end - slashes > 0 && line.charAt(end - slashes - 1) == '\\') {
             slashes++;

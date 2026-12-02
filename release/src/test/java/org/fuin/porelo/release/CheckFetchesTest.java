@@ -181,6 +181,17 @@ class CheckFetchesTest {
         }
     }
 
+    // Prevents an escaped blank at a line's end from hiding the command on the next line.
+    @Test
+    void readsTheLineAfterABackslashFollowedByBlanksAsItsOwn() {
+        for (final String end : List.of("\\ ", "\\\t", "\\  \t")) {
+            assertThat(CheckFetches.scan("echo hi " + end + "\ncurl http://x\n", false))
+                    .as("a line ending in a backslash and blanks")
+                    .extracting(CheckFetches.Finding::line)
+                    .containsExactly(2);
+        }
+    }
+
     // Prevents a continued line from hiding its command, and reports where the command starts.
     @Test
     void findsAFetchAfterALineContinuationAtTheLineItStartsOn() {
