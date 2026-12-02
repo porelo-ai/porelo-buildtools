@@ -50,24 +50,40 @@ final class StallWatch implements AutoCloseable {
     @Override
     public void close() {
         thread.interrupt();
+        boolean interrupted = false;
+        while (thread.isAlive()) {
+            try {
+                thread.join();
+            } catch (InterruptedException ex) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void watch(InputStream body, PinnedJdk.Limits limits, long started) {
         final Duration tick = limits.stall().dividedBy(60);
-        final double enough = limits.bytes() * (tick.toNanos() / 1e9);
+        // Averaged over some ticks, as curl averages over seconds, so one burst is no transfer.
+        final long[] counts = new long[6];
+        final long[] times = new long[6];
         long fast = System.nanoTime();
-        long last = fast;
-        long seen = 0;
+        java.util.Arrays.fill(times, fast);
+        int at = 0;
         try {
             while (true) {
                 Thread.sleep(tick);
                 final long now = System.nanoTime();
+                at = (at + 1) % counts.length;
+                // The slot about to be written holds the oldest reading.
+                final double seconds = (now - times[at]) / 1e9;
                 final long total = bytes.get();
-                if (total - seen >= enough * (now - last) / tick.toNanos()) {
+                if (total - counts[at] >= limits.bytes() * seconds) {
                     fast = now;
                 }
-                seen = total;
-                last = now;
+                counts[at] = total;
+                times[at] = now;
                 if (now - started >= limits.attempt().toNanos()) {
                     ended = "took longer than " + limits.attempt().toSeconds() + " s";
                 } else if (now - fast >= limits.stall().toNanos()) {

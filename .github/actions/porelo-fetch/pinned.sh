@@ -175,11 +175,10 @@ pinned_from() { # <only|first|mirror> <url> <sha256> <file> <start>: one source 
 }
 
 # For a fetch the script does not make itself and whose failure does not say why, such as the wrapper's Maven: every
-# failure is tried again, by the same pauses. Each attempt runs under timeout, which ends it with all it started after
-# --attempt seconds and kills it 10 s later; what it started and left is killed with it, since a process left behind
-# that holds the step's output open keeps the job waiting. The command runs in a shell of its own under set -e, so a function given
-# stops at its first failing command, whatever the caller's errexit. A function given sees the caller's functions and
-# exported variables alone.
+# failure is tried again, by the same pauses. Each attempt is ended with all it started after --attempt seconds and
+# killed 10 s later, since a process left behind that holds the step's output open keeps the job waiting. It runs in a
+# subshell under set -e, so a function given stops at its first failing command, as long as pinned_retry is a statement
+# of its own and not a condition.
 pinned_retry() { # [--attempt <seconds>] <what> <command>...: runs the command until it succeeds
     local what attempt=1 wait start elapsed status errexit= most=$pinned_attempt
     if [ "${1:-}" = --attempt ]; then
@@ -187,6 +186,7 @@ pinned_retry() { # [--attempt <seconds>] <what> <command>...: runs the command u
         [[ $most =~ ^[1-9][0-9]*$ ]] || { echo "::error::pinned_retry: --attempt takes whole seconds" >&2; return 1; }
         shift 2
     fi
+    [ $# -ge 2 ] || { echo "::error::pinned_retry takes <what> <command>..." >&2; return 1; }
     what=$1
     shift
     start=$(pinned_now) || return 1
@@ -197,7 +197,7 @@ pinned_retry() { # [--attempt <seconds>] <what> <command>...: runs the command u
         status=$?
         [ -z "$errexit" ] || set -e
         [ "$status" -ne 0 ] || return 0
-        case $status in 124 | 137) status="$status, ended after $most s or killed" ;; esac
+        [ "$status" -ne 124 ] || status="$status, ended after $most s or by itself"
         elapsed=$(($(pinned_now) - start))
         if ! wait=$(pinned_pause "$attempt" "$elapsed"); then
             echo "::error::$what failed; given up after $attempt of at most $pinned_attempts attempts in" \
@@ -211,29 +211,35 @@ pinned_retry() { # [--attempt <seconds>] <what> <command>...: runs the command u
     done
 }
 
-pinned_attempted() { # <seconds> <command>...: the command once, ended after the seconds
-    local most=$1 name rule
+pinned_attempted() { # <seconds> <command>...: the command once, a program, builtin or function, in a subshell
+    # that has the caller's functions and variables; ended with all it started once the seconds are over, 124 then
+    local most=$1 group watch status=0 begun=$SECONDS monitor=
     shift
-    if [ "$(type -t "$1")" != function ]; then
-        pinned_timed "$most" "$@"
-        return
-    fi
-    # timeout starts programs alone: a function goes to a bash of its own, with every function and the rule's numbers.
-    rule=$(declare -f)
-    for name in "${!pinned_@}"; do
-        rule+=$'\n'$(declare -p "$name")
-    done
-    pinned_timed "$most" bash -c "$rule"$'\nset -e\n"$@"' pinned_retry "$@"
-}
-
-pinned_timed() { # <seconds> <program>...: the program once, killed with all it started once the seconds are over
-    local most=$1 group status=0
-    shift
-    # In the background, so that its process group is known; it keeps the caller's standard input.
-    timeout -k 10 "$most" "$@" <&0 &
+    case $- in *m*) monitor=1 ;; esac
+    # Job control gives the command a process group of its own, so it is ended with all it started; timeout would take
+    # programs alone, and its forms differ in what they kill.
+    set -m
+    (
+        set -e
+        "$@"
+    ) <&0 &
     group=$!
-    wait "$group" || status=$?
-    # One timeout kills its whole group, uutils' only the program itself.
-    case $status in 124 | 137) kill -KILL -- "-$group" 2>/dev/null || : ;; esac
+    (
+        # A pipe nobody writes to is the clock: a sleep of its own would be one more process to end.
+        exec 9<> <(:)
+        read -r -t "$most" -u 9 || :
+        kill -TERM -- "-$group"
+        read -r -t 10 -u 9 || :
+        kill -KILL -- "-$group"
+    ) </dev/null >/dev/null 2>&1 &
+    watch=$!
+    [ -n "$monitor" ] || set +m
+    wait "$group" 2>/dev/null || status=$?
+    if [ "$status" -ne 0 ] && [ $((SECONDS - begun)) -ge "$most" ]; then
+        kill -KILL -- "-$group" 2>/dev/null || :
+        status=124
+    fi
+    kill -KILL -- "-$watch" 2>/dev/null || :
+    wait "$watch" 2>/dev/null || :
     return "$status"
 }

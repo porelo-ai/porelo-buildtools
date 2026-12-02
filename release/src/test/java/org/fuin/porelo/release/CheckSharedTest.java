@@ -252,12 +252,17 @@ class CheckSharedTest {
         final Path folder = directory.resolve(CheckShared.FETCH);
         Files.delete(folder.resolve("mirrors/ubuntu.list"));
         Files.writeString(folder.resolve("own.sh"), "echo own\n");
+        Files.createDirectory(folder.resolve("extra"));
+        Files.delete(folder.resolve("mirrors/debian.list"));
+        Files.createDirectory(folder.resolve("mirrors/debian.list"));
 
         assertThat(check(List.of(), directory)).isEqualTo(Stop.REFUSED);
         assertThat(stderr())
+                .contains(folder.resolve("extra") + ": not one of the shared")
+                .contains(folder.resolve("mirrors/debian.list") + ": a folder in place of")
                 .contains(folder.resolve("mirrors/ubuntu.list") + ": missing")
                 .contains(folder.resolve("own.sh") + ": not one of the shared")
-                .contains("2 fault(s)");
+                .contains("5 fault(s)");
     }
 
     @Test
@@ -297,7 +302,11 @@ class CheckSharedTest {
         try (java.util.stream.Stream<Path> held = Files.walk(folder)) {
             assertThat(
                             held.filter(Files::isRegularFile)
-                                    .map(path -> folder.relativize(path).toString()))
+                                    .map(
+                                            path ->
+                                                    folder.relativize(path)
+                                                            .toString()
+                                                            .replace('\\', '/')))
                     .containsExactlyInAnyOrderElementsOf(CheckShared.FETCH_FILES);
         }
     }

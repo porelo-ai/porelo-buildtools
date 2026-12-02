@@ -36,9 +36,9 @@ You want a script to download a file by its digest, by the same rule as every Bu
 - `pinned_retry [--attempt <seconds>] <what> <command>...`: for a fetch it does not make itself, such as the wrapper's
   Maven. Each attempt is ended after the seconds, 600 unless you name others, with all it started.
 
-A function you give `pinned_retry` runs in a bash of its own: it sees your functions and your exported variables, no
-others. A secret it pipes into a command is an exported variable of the step, never `pinned_retry`'s standard input,
-which the first attempt would use up.
+A function you give `pinned_retry` runs in a subshell, so it sees your functions and variables. It stops at its first
+failing command as long as `pinned_retry` is a statement of its own and not a condition. A secret it pipes into a
+command comes from a variable, never from `pinned_retry`'s standard input, which the first attempt would use up.
 
 `pinned.sh` lies in `.github/actions/porelo-fetch/`, a folder a repository copies whole and unchanged from
 porelo-buildtools. It needs bash, curl, sha256sum and timeout, so it runs on a runner, in a VM and in a container.

@@ -161,7 +161,7 @@ final class CheckShared {
                 all.add(rules);
             }
         }
-        final List<String> faults = new ArrayList<>(folderFaults);
+        final List<String> faults = new ArrayList<>(new java.util.LinkedHashSet<>(folderFaults));
         final List<String> fine = new ArrayList<>();
         // Per skills directory, the skills the tables of its repository's rules name.
         final Map<Path, java.util.Set<String>> named = new LinkedHashMap<>();
@@ -173,6 +173,11 @@ final class CheckShared {
                                 + ": a link; the repository carries a copy of the shared "
                                 + nameOf(whole)
                                 + ", which a checkout of it alone holds");
+                continue;
+            }
+            if (whole != null && Files.isDirectory(file)) {
+                // Named by the folder's own check, or here when the file was named itself.
+                faults.add(file + ": a folder in place of the shared " + nameOf(whole));
                 continue;
             }
             if (whole != null && !Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -295,11 +300,8 @@ final class CheckShared {
         }
         // A link is walked as itself, never followed, so one in place of a folder shows here.
         try (java.util.stream.Stream<Path> held = Files.walk(folder)) {
-            held.filter(path -> !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
-                    .filter(
-                            path ->
-                                    !FETCH_FILES.contains(
-                                            folder.relativize(path).toString().replace('\\', '/')))
+            held.filter(path -> !sharedPlace(folder, path))
+                    .filter(path -> !path.equals(folder))
                     .sorted()
                     .forEach(
                             path ->
@@ -311,6 +313,15 @@ final class CheckShared {
         } catch (IOException | java.io.UncheckedIOException ex) {
             faults.add(folder + ": could not be read: " + ex.getMessage());
         }
+    }
+
+    /** Whether a path is a shared file, as a file, or a folder that holds one. */
+    private static boolean sharedPlace(Path folder, Path path) {
+        final String name = folder.relativize(path).toString().replace('\\', '/');
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            return FETCH_FILES.stream().anyMatch(shared -> shared.startsWith(name + "/"));
+        }
+        return FETCH_FILES.contains(name);
     }
 
     /** The root a skills directory belongs to, where its {@code .claude/skills} link is. */

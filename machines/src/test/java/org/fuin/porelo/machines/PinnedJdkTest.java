@@ -1702,4 +1702,39 @@ class PinnedJdkTest {
             throw new IllegalStateException(ex);
         }
     }
+
+    // Prevents a host that sends one burst a minute from holding an attempt for its whole length.
+    @Test
+    void endsATransferOfSparseBursts() throws Exception {
+        final java.util.concurrent.CountDownLatch closed =
+                new java.util.concurrent.CountDownLatch(1);
+        final java.io.InputStream body =
+                new java.io.InputStream() {
+                    @Override
+                    public int read() {
+                        return -1;
+                    }
+
+                    @Override
+                    public void close() {
+                        closed.countDown();
+                    }
+                };
+        try (StallWatch watch =
+                new StallWatch(
+                        body,
+                        new PinnedJdk.Limits(
+                                java.time.Duration.ofSeconds(30),
+                                1024,
+                                java.time.Duration.ofSeconds(2)),
+                        System.nanoTime())) {
+            for (int i = 0; i < 6 && closed.getCount() > 0; i++) {
+                watch.read(150);
+                closed.await(1, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            assertThat(watch.ended())
+                    .as("150 bytes once a second are no 1024 a second")
+                    .contains("stalled");
+        }
+    }
 }

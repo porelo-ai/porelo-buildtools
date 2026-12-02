@@ -381,8 +381,7 @@ class PinnedRetryTest {
             final Path count = dir.resolve("count-" + hanging.length());
             final Ran ran =
                     shell(
-                            "timeout() { if [ \"$1\" = -k ]; then shift 2; fi; command timeout -k 1 \"$@\"; };"
-                                    + " piped() { echo run >> "
+                            "piped() { echo run >> "
                                     + count
                                     + "; printf secret | tail -f - /dev/null; };"
                                     + " pinned_pause() { [ \"$1\" -lt 2 ] && echo 15; };"
@@ -394,12 +393,39 @@ class PinnedRetryTest {
             assertThat(ran.out())
                     .as(hanging)
                     .contains("hangs failed (exit")
-                    .contains("ended after 1 s or killed) on attempt 1 of 8")
+                    .contains("ended after 1 s or by itself) on attempt 1 of 8")
                     .contains("given up after 2 of at most 8 attempts");
             if ("piped".equals(hanging)) {
                 assertThat(Files.readAllLines(count)).as("the function ran anew").hasSize(2);
             }
         }
+    }
+
+    // Prevents a secret a script holds from standing on a command line anybody on the machine
+    // reads,
+    // and a function's unset variable from passing as an empty one.
+    @Test
+    void theShellRunsAFunctionWithTheCallersStateAndNothingOnACommandLine()
+            throws IOException, InterruptedException {
+        final Ran ran =
+                shell(
+                        "set -u; pinned_secret=TOPSECRET; export pinned_secret; plain=seen;"
+                                + " f() { echo \"$plain\"; for p in /proc/[0-9]*/cmdline; do"
+                                + " if tr '\\0' ' ' < $p 2>/dev/null | grep -q 'declare.*TOPSECRE[T]'; then echo LEAKED; fi; done; };"
+                                + " g() { echo \"$not_set_anywhere\"; echo went-on; };"
+                                + " pinned_pause() { return 1; };"
+                                + " pinned_retry state f; pinned_retry builtin eval true;"
+                                + " pinned_retry unset g || echo \"exit $?\"; pinned_retry alone || echo handled",
+                        "exit 99");
+
+        assertThat(ran.out())
+                .as("the caller's variables, a builtin, and an unset one refused")
+                .contains("seen")
+                .contains("exit 1")
+                .contains("handled")
+                .doesNotContain("LEAKED")
+                .doesNotContain("builtin failed")
+                .doesNotContain("went-on");
     }
 
     @Test
@@ -501,6 +527,9 @@ class PinnedRetryTest {
                                     + dir.resolve("tool"),
                             "exec /usr/bin/curl --cacert " + pem + " \"$@\"");
             final long seconds = (System.nanoTime() - start) / 1_000_000_000L;
+            for (final java.net.Socket socket : held) {
+                socket.close();
+            }
 
             assertThat(ran.exit()).as(ran.out()).isEqualTo(1);
             assertThat(ran.out())

@@ -93,8 +93,8 @@ When a file must be fetched:
   timed out or broke off. A 4xx, a refused certificate, a full disk and a wrong digest are not asked again at the same
   source.
 - **A command whose failure does not say why**, such as the wrapper's Maven, is run again on any failure by the same
-  pauses and deadline. It runs in a shell of its own under `set -e`, so a function given stops at its first failing
-  command, also when `pinned_retry` is a condition.
+  pauses and deadline. It runs in a subshell under `set -e`, so a function given stops at its first failing
+  command, as long as `pinned_retry` is a statement of its own and not a condition.
 - **One attempt ends** when no connection stands after 30 s, when less than 1 KiB/s comes for 60 s, or after 10 min, so a
   host that accepts and never answers costs an attempt, not the job's timeout. `PinnedRetry.ATTEMPT`, `STALL_BYTES` and
   `STALL` are the numbers in Java.
