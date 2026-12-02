@@ -42,7 +42,9 @@ class RegistryMirrorTest {
 
     private static final String TOKEN = "test-token-not-a-secret";
 
-    private static final String NAME = "porelo-images/docker.io/library/ubuntu";
+    private static final String API = "/artifactory/api/docker/porelo-images/v2/";
+
+    private static final String NAME = "docker.io/library/ubuntu";
 
     private static final String OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
 
@@ -51,9 +53,9 @@ class RegistryMirrorTest {
     private static final String LAYER = "application/vnd.oci.image.layer.v1.tar+gzip";
 
     private static final Pattern OBJECT =
-            Pattern.compile("/v2/(.+)/(manifests|blobs)/(sha256:[0-9a-f]{64})");
+            Pattern.compile(API + "(.+)/(manifests|blobs)/(sha256:[0-9a-f]{64})");
 
-    private static final Pattern UPLOAD = Pattern.compile("/v2/(.+)/blobs/uploads/([a-z0-9]*)");
+    private static final Pattern UPLOAD = Pattern.compile(API + "(.+)/blobs/uploads/([a-z0-9]*)");
 
     @TempDir Path dir;
 
@@ -160,7 +162,7 @@ class RegistryMirrorTest {
                             "Location",
                             location != null
                                     ? location
-                                    : "/v2/" + upload.group(1) + "/blobs/uploads/u1");
+                                    : API + upload.group(1) + "/blobs/uploads/u1");
             exchange.sendResponseHeaders(202, -1);
         } else if (upload.matches() && method.equals("PUT")) {
             final String digest = query == null ? "" : query.replaceFirst(".*digest=", "");
@@ -399,7 +401,7 @@ class RegistryMirrorTest {
     }
 
     private static String manifestPath(String hex) {
-        return "/v2/" + NAME + "/manifests/sha256:" + hex;
+        return API + NAME + "/manifests/sha256:" + hex;
     }
 
     // Prevents an image the mirror holds from being fetched and pushed again on every run.

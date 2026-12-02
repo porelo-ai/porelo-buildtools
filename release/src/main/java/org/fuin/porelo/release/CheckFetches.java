@@ -42,8 +42,12 @@ public final class CheckFetches {
             Pattern.compile(
                     "^\\s*(?:-\\s+)?((?:ansible\\.(?:builtin|legacy)\\.)?(?:get_url|uri|apt))\\s*:.*");
 
+    /** The start of a workflow's step or of a key that holds one. */
+    private static final Pattern STEP =
+            Pattern.compile("^\\s*(?:- )?(?:run|uses|steps|name|env|with|if):(?:\\s|$)");
+
     private static final Pattern HEREDOC =
-            Pattern.compile("<<-?\\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\\1");
+            Pattern.compile("(?<!<)<<(?!<)-?\\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\\1");
 
     private static final Pattern KEYED =
             Pattern.compile("^(?:run|command|cmd|shell|script|entrypoint)\\s*:\\s*(.*)$");
@@ -263,12 +267,9 @@ public final class CheckFetches {
     static List<Finding> scan(String text, boolean ansible) {
         final List<Finding> findings = new ArrayList<>();
         final String[] lines = text.split("\r?\n", -1);
-        String terminator = null;
+        int ends = -1;
         for (int i = 0; i < lines.length; i++) {
-            if (terminator != null) {
-                if (lines[i].strip().equals(terminator)) {
-                    terminator = null;
-                }
+            if (i <= ends) {
                 continue;
             }
             final int start = i + 1;
@@ -284,15 +285,93 @@ public final class CheckFetches {
                     findings.add(new Finding(start, "Ansible " + module.group(1), line.strip()));
                 }
             }
-            final Matcher heredoc = HEREDOC.matcher(line);
-            if (heredoc.find()) {
-                terminator = heredoc.group(2);
-            }
+            ends = heredocEnd(lines, i, line);
             for (final Finding finding : fetches(line)) {
                 findings.add(new Finding(start, finding.rule(), finding.command()));
             }
         }
         return findings;
+    }
+
+    /**
+     * The line a heredoc opened on this line ends at.
+     *
+     * @return its index, or -1 when the line opens none, so what follows is searched
+     */
+    private static int heredocEnd(String[] lines, int at, String line) {
+        final Matcher heredoc = HEREDOC.matcher(shellOnly(line));
+        if (!heredoc.find()) {
+            return -1;
+        }
+        final Matcher named = HEREDOC.matcher(line);
+        if (!named.find(heredoc.start())) {
+            return -1;
+        }
+        for (int i = at + 1; i < lines.length; i++) {
+            if (lines[i].strip().equals(named.group(2))) {
+                return i;
+            }
+            // A step's or a key's start is past the block the heredoc could be in.
+            if (STEP.matcher(lines[i]).find()) {
+                return -1;
+            }
+        }
+        // Never closed, so it is no heredoc and hides nothing.
+        return -1;
+    }
+
+    /** The line with quoted text, arithmetic and a comment blanked, each place kept. */
+    private static String shellOnly(String line) {
+        final StringBuilder kept = new StringBuilder(line);
+        char quote = 0;
+        int arithmetic = 0;
+        for (int i = 0; i < line.length(); i++) {
+            final char c = line.charAt(i);
+            if (quote != 0) {
+                if (c == '\\' && quote == '"') {
+                    blank(kept, i);
+                    i++;
+                    blank(kept, i);
+                    continue;
+                }
+                if (c == quote) {
+                    quote = 0;
+                } else {
+                    blank(kept, i);
+                }
+            } else if (c == '\\') {
+                i++;
+                blank(kept, i);
+            } else if (c == '"' || c == '\'') {
+                // The quotes of a heredoc's own word stay, as its word does.
+                final int close = line.indexOf(c, i + 1);
+                if (close > 0 && line.substring(0, i).matches("(?s).*(?<!<)<<-?\\s*")) {
+                    i = close;
+                } else {
+                    quote = c;
+                }
+            } else if (line.startsWith("((", i)) {
+                arithmetic++;
+                i++;
+            } else if (arithmetic > 0) {
+                if (line.startsWith("))", i)) {
+                    arithmetic--;
+                    i++;
+                } else {
+                    blank(kept, i);
+                }
+            } else if (c == '#' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+                kept.setLength(i);
+                return kept.toString();
+            }
+        }
+        return kept.toString();
+    }
+
+    private static void blank(StringBuilder text, int at) {
+        if (at < text.length()) {
+            text.setCharAt(at, ' ');
+        }
     }
 
     private static boolean endsWithContinuation(StringBuilder line) {

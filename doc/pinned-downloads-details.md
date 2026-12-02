@@ -176,8 +176,8 @@ with its `.digest`; then every pin `downloads.yml` names. For each file:
 - any other is fetched from its pinned address by the rule, checked against its digest, and uploaded by the code of
   `artifactory put`, which sends its SHA-1 and SHA-256, so Artifactory refuses bytes that do not match them.
 
-For each image, by the Docker registry API of `JF_URL`'s host, at the repository
-`porelo-images/<registry>/<path>`:
+For each image, by the Docker registry API at `JF_URL`'s `/artifactory/api/docker/porelo-images/v2/`, under the name
+`<registry>/<path>`:
 
 - an image whose manifest is already there by its digest is left alone and nothing is fetched;
 - any other is fetched by `porelo-image.sh fetch` of the checkout, with no token in its environment and

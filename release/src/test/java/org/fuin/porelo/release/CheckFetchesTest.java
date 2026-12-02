@@ -81,6 +81,32 @@ class CheckFetchesTest {
         assertThat(rules("skopeo copy docker://a docker://b")).containsExactly("skopeo copy");
     }
 
+    // Prevents text that only looks like a heredoc from hiding every command after it.
+    @Test
+    void searchesOnAfterWhatIsNoHeredoc() {
+        for (final String line :
+                List.of(
+                        "echo 'missing<<PACKAGES'",
+                        "echo \"missing<<PACKAGES\"",
+                        "# cat <<PACKAGES",
+                        "n=$((1<<PACKAGES))",
+                        "read -r x <<< PACKAGES",
+                        "cat <<PACKAGES")) {
+            assertThat(rules(line + "\ncurl https://example.org/f"))
+                    .as(line)
+                    .containsExactly("curl");
+        }
+        assertThat(
+                        rules(
+                                "run: |\n  cat <<PACKAGES\n- run: curl https://example.org/f\n- run: |\n"
+                                        + "  x\n  PACKAGES\n"))
+                .as("a block that ends before the word")
+                .containsExactly("curl");
+        assertThat(rules("cat <<'PACKAGES' > f\ncurl x\nPACKAGES\nwget y"))
+                .as("a real heredoc's body is text, what follows is not")
+                .containsExactly("wget");
+    }
+
     // Prevents a pin that names nothing from being found only by the publish that copies it.
     @Test
     void refusesAPinThatNamesNothing() throws IOException {

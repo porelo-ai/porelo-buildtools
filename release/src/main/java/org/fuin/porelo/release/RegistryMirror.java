@@ -139,7 +139,7 @@ final class RegistryMirror implements Downloads.ImageMirror {
                             + " has no repository name here");
             return Stop.REFUSED;
         }
-        final String name = REPOSITORY + "/" + registry + "/" + path;
+        final String name = registry + "/" + path;
         final String shown = name + "@sha256:" + hex;
         Path work = null;
         try {
@@ -364,7 +364,10 @@ final class RegistryMirror implements Downloads.ImageMirror {
 
     private URI address(String name, String what) {
         final String root = base.toString().replaceAll("/+$", "");
-        return URI.create(root + "/v2/" + name + "/" + what);
+        // The repository's own API path: the platform's bare /v2/ names a token service that
+        // answers 404.
+        return URI.create(
+                root + "/artifactory/api/docker/" + REPOSITORY + "/v2/" + name + "/" + what);
     }
 
     private Reply send(

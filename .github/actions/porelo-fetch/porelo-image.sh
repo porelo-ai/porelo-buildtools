@@ -22,7 +22,8 @@
 # shellcheck source=pinned.sh
 . "$(dirname "${BASH_SOURCE[0]}")/pinned.sh"
 
-pinned_image_mirror=fuinorg.jfrog.io/porelo-images
+# The repository's own host: through the platform's a pull without a login ends in a refused token.
+pinned_image_mirror=fuinorg-porelo-images.jfrog.io
 
 image_error() { # <message>
     echo "::error::porelo-image: $*" >&2

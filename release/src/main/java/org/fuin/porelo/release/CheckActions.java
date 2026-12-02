@@ -100,6 +100,9 @@ final class CheckActions {
                             "machines.yml/refresh", java.util.Set.of("contents", "pull-requests")),
                     java.util.Map.entry(
                             "update.yml/update", java.util.Set.of("contents", "pull-requests")),
+                    // Moves the pinned packages' versions the same way.
+                    java.util.Map.entry(
+                            "update.yml/packages", java.util.Set.of("contents", "pull-requests")),
                     // Publishes the documentation site to GitHub Pages.
                     java.util.Map.entry("site.yml/publish", java.util.Set.of("pages", "id-token")),
                     // Creates porelo-host's release with the runner's gh; no checkout or fetched
