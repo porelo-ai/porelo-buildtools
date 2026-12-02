@@ -74,7 +74,6 @@ final class CheckShared {
                     "packages/action.yml",
                     "pinned.sh",
                     "porelo-image.sh",
-            List.of(
                     "porelo-packages.sh",
                     "wrapper-dist.sh");
 

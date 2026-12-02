@@ -225,11 +225,10 @@ pinned_attempted() { # <seconds> <command>...: the command once, a program, buil
     ) <&0 &
     group=$!
     (
-        # A pipe nobody writes to is the clock: a sleep of its own would be one more process to end.
-        exec 9<> <(:)
-        read -r -t "$most" -u 9 || :
+        # The system's own sleep, whatever stands first on the PATH.
+        command -p sleep "$most"
         kill -TERM -- "-$group"
-        read -r -t 10 -u 9 || :
+        command -p sleep 10
         kill -KILL -- "-$group"
     ) </dev/null >/dev/null 2>&1 &
     watch=$!

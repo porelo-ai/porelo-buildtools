@@ -47,18 +47,60 @@ packages_distribution() { # <distribution>: sets family, release and codename, o
     case $(uname -m) in x86_64) ;; *) packages_fail "the mirror lists are for x86_64, not $(uname -m)" ;; esac
 }
 
+packages_answers() { # <url>: succeeds when the mirror answers a request for it within 10 s
+    local rest=${1#http://} host path
+    host=${rest%%/*}
+    path=/${rest#*/}
+    # bash's own connection, since a machine may have no curl yet; a function, so that its bound ends a connection too.
+    pinned_attempted 10 packages_asked "$host" "$path" 2>/dev/null
+}
+
+packages_asked() { # <host> <path>
+    local line
+    exec 8<>"/dev/tcp/$1/80" || return 1
+    printf 'HEAD %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' "$2" "$1" >&8
+    IFS= read -r line <&8
+    [[ $line =~ ^HTTP/1\.[01]\ [23] ]]
+}
+
+packages_ordered() { # <list> <path>: the list's mirrors, the ones that do not answer for the path last
+    # A mirror that accepts and never answers holds apt for minutes per file before it asks the next.
+    local url later=()
+    while read -r url _; do
+        [ -n "$url" ] || continue
+        if packages_answers "$url$2"; then
+            echo "$url"
+        else
+            echo "::warning::$url does not answer; it is asked last" >&2
+            later+=("$url")
+        fi
+    done <"$here/mirrors/$1.list"
+    [ ${#later[@]} -eq 0 ] || printf '%s\n' "${later[@]}"
+}
+
+packages_numbered() { # standard input's mirrors with apt's priority by their place
+    local url n=0
+    while read -r url; do
+        n=$((n + 1))
+        printf '%s\tpriority:%s\n' "$url" "$n"
+    done
+}
+
 packages_source() { # <name> <suites> <components> <keyring> <list>: one deb822 source by a mirror list
     printf 'Types: deb\nURIs: mirror+file:%s\nSuites: %s\nComponents: %s\nSigned-By: %s\n\n' \
         "/etc/apt/porelo-mirrors/$5.list" "$2" "$3" "$4"
 }
 
 packages_mirrors_apt() {
-    local lists=("$family") list kept sources=/etc/apt/sources.list
+    local lists=("$family") list suite kept sources=/etc/apt/sources.list
     [ "$family" = ubuntu ] || lists+=(debian-security)
     for list in "${lists[@]}"; do
-        packages_write "/etc/apt/porelo-mirrors/$list.list" <"$here/mirrors/$list.list"
+        suite=$codename
+        [ "$list" != debian-security ] || suite=$codename-security
+        packages_ordered "$list" "dists/$suite/InRelease" | packages_numbered \
+            | packages_write "/etc/apt/porelo-mirrors/$list.list"
     done
-    # Retries inside apt go to the next mirror; a mirror that stalls is left after the timeout.
+    # Retries inside apt go to the next mirror; the timeout is per file, so one that stalls is put last above.
     printf 'Acquire::Retries "2";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
         | packages_write /etc/apt/apt.conf.d/80porelo-fetch
     case $family in
@@ -83,6 +125,7 @@ packages_mirrors_apt() {
 
 packages_mirrors_dnf() {
     local list
+    packages_ordered fedora "releases/$release/Everything/x86_64/os/repodata/repomd.xml" >"$work/mirrors"
     for list in fedora updates; do
         while read -r base; do
             [ -n "$base" ] || continue
@@ -90,7 +133,7 @@ packages_mirrors_dnf() {
                 fedora) echo "${base}releases/$release/Everything/x86_64/os/" ;;
                 updates) echo "${base}updates/$release/Everything/x86_64/" ;;
             esac
-        done <"$here/mirrors/fedora.list" | packages_write "/etc/dnf/porelo-mirrors/$list.list"
+        done <"$work/mirrors" | packages_write "/etc/dnf/porelo-mirrors/$list.list"
         printf '[%s]\nname=%s by the shared mirror list\nmirrorlist=file:///etc/dnf/porelo-mirrors/%s.list\nenabled=1\n' \
             "$list" "$list" "$list"
         printf 'gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-%s-x86_64\n' "$release"
