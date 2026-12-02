@@ -435,7 +435,9 @@ final class RegistryMirror implements Downloads.ImageMirror {
                         .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : body);
         if (type != null) {
             request.header("Content-Type", type);
-        } else {
+        } else if (address.getRawPath().contains("/manifests/sha256:")) {
+            // For a manifest alone: the start of an upload answers none of these types, and
+            // Artifactory refuses it with 406.
             request.header("Accept", MANIFEST_TYPES);
         }
         final HttpResponse<InputStream> response;

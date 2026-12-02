@@ -146,6 +146,17 @@ class RegistryMirrorTest {
         }
         final Matcher object = OBJECT.matcher(path);
         final Matcher upload = UPLOAD.matcher(path);
+        // As Artifactory answers the start of an upload that accepts manifests alone.
+        final String accept = exchange.getRequestHeaders().getFirst("Accept");
+        if (upload.matches() && accept != null && !accept.contains("*/*")) {
+            final byte[] words =
+                    "{\"errors\":[{\"status\":406,\"message\":\"Not Acceptable\"}]}"
+                            .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(406, words.length);
+            exchange.getResponseBody().write(words);
+            exchange.close();
+            return;
+        }
         if (object.matches()) {
             final String digest = object.group(3);
             final boolean manifest = object.group(2).equals("manifests");
