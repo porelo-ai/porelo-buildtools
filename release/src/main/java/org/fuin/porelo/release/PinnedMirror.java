@@ -50,7 +50,8 @@ final class PinnedMirror {
          * @return the name
          */
         String name() {
-            final String path = String.valueOf(source.getPath());
+            // Raw, as the pinned rule's script reads it: an encoded slash is no folder here.
+            final String path = String.valueOf(source.getRawPath());
             return path.substring(path.lastIndexOf('/') + 1);
         }
 
@@ -225,7 +226,11 @@ final class PinnedMirror {
      * @throws Stop refused when neither source exists or one is malformed
      */
     static Downloads.Pins collect(Path root) throws Stop {
-        final boolean own = Files.isRegularFile(root.resolve("machines").resolve("pom.xml"));
+        // The module's pom alone is no mark: another repository can have a machines module.
+        final boolean own =
+                Files.isRegularFile(root.resolve("machines").resolve("pom.xml"))
+                        && Files.isRegularFile(
+                                root.resolve(".github/actions/pinned-jdk/action.yml"));
         final boolean named = Files.isRegularFile(root.resolve(Downloads.FILE));
         if (!own && !named) {
             throw Stop.refused(root + " has no " + Downloads.FILE + " and no pins of its own");
@@ -273,6 +278,8 @@ final class PinnedMirror {
         }
         final Pin pin = new Pin(what, source, sha256);
         if (!"https".equals(source.getScheme())
+                || source.getHost() == null
+                || source.getRawUserInfo() != null
                 || !SHA256.matcher(sha256).matches()
                 || !NAME.matcher(pin.name()).matches()) {
             throw Stop.refused(
@@ -280,7 +287,7 @@ final class PinnedMirror {
                             + " pins "
                             + what
                             + " at "
-                            + url
+                            + (source.getRawUserInfo() == null ? url : "an address with a user")
                             + " with "
                             + sha256
                             + ": not an https address ending in a file name, with a sha256");

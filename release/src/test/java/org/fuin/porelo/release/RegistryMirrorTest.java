@@ -77,6 +77,9 @@ class RegistryMirrorTest {
     /** The Location a started upload answers, or null for a relative one. */
     private volatile String location;
 
+    /** Whether a manifest's HEAD answers 200 without a Docker-Content-Digest header. */
+    private volatile boolean withoutDigestHeader;
+
     /** A status the registry answers to this method, with a body that names the token. */
     private volatile String failMethod = "";
 
@@ -151,7 +154,9 @@ class RegistryMirrorTest {
                 exchange.getResponseHeaders().add("Docker-Content-Digest", digest);
                 exchange.sendResponseHeaders(201, -1);
             } else if (manifest ? manifests.containsKey(digest) : blobs.containsKey(digest)) {
-                exchange.getResponseHeaders().add("Docker-Content-Digest", digest);
+                if (!(manifest && withoutDigestHeader)) {
+                    exchange.getResponseHeaders().add("Docker-Content-Digest", digest);
+                }
                 exchange.sendResponseHeaders(200, -1);
             } else {
                 exchange.sendResponseHeaders(404, -1);
@@ -365,6 +370,10 @@ class RegistryMirrorTest {
     }
 
     private int copy(Path script, byte[] archive, String hex) throws IOException {
+        return copyOf(script, archive, "docker.io/library/ubuntu:24.04@sha256:" + hex);
+    }
+
+    private int copyOf(Path script, byte[] archive, String reference) throws IOException {
         final Path fixture = dir.resolve("fixture.tar");
         Files.write(fixture, archive);
         final Map<String, String> env = new HashMap<>();
@@ -385,9 +394,7 @@ class RegistryMirrorTest {
                                 Artifactory.overHttp(base, TOKEN), out, err, time -> {}),
                         out,
                         err)
-                .copy(
-                        new Downloads.Image(
-                                "the test image", "docker.io/library/ubuntu:24.04@sha256:" + hex));
+                .copy(new Downloads.Image("the test image", reference));
     }
 
     private String errors() {
@@ -616,5 +623,98 @@ class RegistryMirrorTest {
                                 layout.top))
                 .isEqualTo(Stop.UNANSWERED);
         assertThat(errors()).contains("ended with 1").contains("skopeo is not installed");
+    }
+
+    // Prevents a fetch that was given up or interrupted from leaving the script's own children
+    // running: they would go on writing into the folder that is then removed.
+    @Test
+    void aFetchThatIsInterruptedLeavesNoProcessOfTheScriptBehind() throws Exception {
+        final Layout layout = single();
+        final Path pid = dir.resolve("child.pid");
+        final Path script =
+                script(
+                        "setsid sleep 300 &\necho $! > "
+                                + pid
+                                + ".part\nmv "
+                                + pid
+                                + ".part "
+                                + pid
+                                + "\nsleep 300\n");
+        final java.util.concurrent.atomic.AtomicInteger code =
+                new java.util.concurrent.atomic.AtomicInteger(-1);
+        final Thread runner =
+                new Thread(
+                        () -> {
+                            try {
+                                code.set(copy(script, layout.tar(false), layout.top));
+                            } catch (IOException ex) {
+                                throw new java.io.UncheckedIOException(ex);
+                            }
+                        });
+        runner.start();
+        final long until = System.nanoTime() + java.time.Duration.ofSeconds(20).toNanos();
+        while (!Files.exists(pid) && System.nanoTime() < until) {
+            Thread.sleep(50);
+        }
+        assertThat(pid).as("the script started its child").exists();
+        final long child = Long.parseLong(Files.readString(pid).strip());
+
+        runner.interrupt();
+        runner.join(20_000);
+
+        assertThat(code.get()).isEqualTo(Stop.UNANSWERED);
+        final long gone = System.nanoTime() + java.time.Duration.ofSeconds(5).toNanos();
+        while (ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false)
+                && System.nanoTime() < gone) {
+            Thread.sleep(50);
+        }
+        final boolean alive = ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false);
+        if (alive) {
+            ProcessHandle.of(child).ifPresent(ProcessHandle::destroyForcibly);
+        }
+        assertThat(alive).as("the child of the script is still running").isFalse();
+    }
+
+    // Prevents a reference without a registry host, or with a tag no registry takes, from being
+    // fetched and reported as an outage: it is the pin that is wrong.
+    @Test
+    void aReferenceWithoutARegistryHostOrWithABadTagIsRefusedBeforeAnythingRuns() throws Exception {
+        final Layout layout = single();
+        final String hex = layout.top;
+
+        assertThat(copyOf(script(), layout.tar(false), "library/ubuntu:24.04@sha256:" + hex))
+                .isEqualTo(Stop.REFUSED);
+        assertThat(copyOf(script(), layout.tar(false), NAME + ":.bad@sha256:" + hex))
+                .isEqualTo(Stop.REFUSED);
+
+        assertThat(log).as("the registry was never asked").isEmpty();
+        assertThat(marker()).as("the script was never run").doesNotExist();
+    }
+
+    // Prevents a 200 without the digest header, which a proxy or an error page can send, from
+    // passing as the image being there.
+    @Test
+    void aManifestAnswerWithoutADigestHeaderIsNotTakenAsPresent() throws Exception {
+        final Layout layout = single();
+        manifests.put("sha256:" + layout.top, OCI_MANIFEST);
+        withoutDigestHeader = true;
+
+        final int code = copy(script(), layout.tar(false), layout.top);
+
+        assertThat(code).as(errors()).isZero();
+        assertThat(marker()).as("the image was fetched again").exists();
+    }
+
+    // Prevents a Location with a fragment from swallowing the digest query, which would leave the
+    // upload without its digest.
+    @Test
+    void aLocationWithAFragmentStillCarriesTheDigest() throws Exception {
+        final Layout layout = single();
+        location = API + NAME + "/blobs/uploads/u1#part";
+
+        final int code = copy(script(), layout.tar(false), layout.top);
+
+        assertThat(code).as(errors()).isZero();
+        assertThat(blobs).as("both blobs arrived under their digests").hasSize(2);
     }
 }

@@ -49,13 +49,43 @@ public final class CheckFetches {
     private static final Pattern HEREDOC =
             Pattern.compile("(?<!<)<<(?!<)-?\\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\\1");
 
+    /** What stands before a heredoc whose body is a script: a shell, or a RUN. */
+    private static final Pattern READER =
+            Pattern.compile(
+                    "(?:(?:^|[\\s;&|(])(?:\\S*/)?(?:sh|bash|dash|zsh|ash)(?:\\s+-\\S+)*"
+                            + "|(?i:^RUN(?:\\s+--\\S+)*))$");
+
     private static final Pattern KEYED =
-            Pattern.compile("^(?:run|command|cmd|shell|script|entrypoint)\\s*:\\s*(.*)$");
+            Pattern.compile(
+                    "^(?:(?:ansible\\.(?:builtin|legacy)\\.)?(?:shell|command|raw|script)|run|cmd|entrypoint)\\s*:\\s*(.*)$");
 
     private static final Set<String> RESERVED =
             Set.of(
                     "if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi",
                     "done");
+
+    private static final Pattern REDIRECTION =
+            Pattern.compile("[0-9]*(?:&>>?|>>|>[|&]?|<<<|<<|<[&>]?)(.*)");
+
+    /** The options of docker and podman before the verb that take a value in the next word. */
+    private static final Set<String> ENGINE_OPTIONS =
+            Set.of(
+                    "-H",
+                    "--host",
+                    "--config",
+                    "-c",
+                    "--context",
+                    "--root",
+                    "--runroot",
+                    "--log-level",
+                    "-l",
+                    "--storage-driver",
+                    "--storage-opt",
+                    "--connection",
+                    "--url",
+                    "--tlscacert",
+                    "--tlscert",
+                    "--tlskey");
 
     private static final Set<String> SHELLS = Set.of("sh", "bash", "dash", "zsh", "ash");
 
@@ -275,8 +305,9 @@ public final class CheckFetches {
             final int start = i + 1;
             final StringBuilder logical = new StringBuilder(lines[i]);
             while (endsWithContinuation(logical) && i + 1 < lines.length) {
+                // Shell and Containerfile join without a space: a word can be split here.
                 logical.setLength(logical.lastIndexOf("\\"));
-                logical.append(' ').append(lines[++i].strip());
+                logical.append(lines[++i]);
             }
             final String line = logical.toString();
             if (ansible) {
@@ -289,8 +320,38 @@ public final class CheckFetches {
             for (final Finding finding : fetches(line)) {
                 findings.add(new Finding(start, finding.rule(), finding.command()));
             }
+            if (ends > i) {
+                heredocBody(lines, i, ends, line, findings);
+            }
         }
         return findings;
+    }
+
+    /**
+     * What a heredoc's body runs: all of it when a shell or a RUN reads it, else only the
+     * substitutions of an unquoted one, which the shell that opened it runs before it hands over
+     * the text.
+     */
+    private static void heredocBody(
+            String[] lines, int at, int end, String line, List<Finding> findings) {
+        final String shell = shellOnly(line);
+        final Matcher heredoc = HEREDOC.matcher(shell);
+        final Matcher named = HEREDOC.matcher(line);
+        if (!heredoc.find() || !named.find(heredoc.start())) {
+            return;
+        }
+        final boolean reads = READER.matcher(shell.substring(0, heredoc.start()).strip()).find();
+        for (int k = at + 1; k < end; k++) {
+            final List<Finding> found = new ArrayList<>();
+            if (reads) {
+                found.addAll(fetches(lines[k]));
+            } else if (named.group(1).isEmpty()) {
+                substitutions(lines[k], found);
+            }
+            for (final Finding finding : found) {
+                findings.add(new Finding(k + 1, finding.rule(), finding.command()));
+            }
+        }
     }
 
     /**
@@ -375,11 +436,19 @@ public final class CheckFetches {
     }
 
     private static boolean endsWithContinuation(StringBuilder line) {
+        // A comment ends at its line, and an escaped backslash escapes nothing.
+        if (shellOnly(line.toString()).length() < line.length()) {
+            return false;
+        }
         int end = line.length();
         while (end > 0 && (line.charAt(end - 1) == ' ' || line.charAt(end - 1) == '\t')) {
             end--;
         }
-        return end > 0 && line.charAt(end - 1) == '\\';
+        int slashes = 0;
+        while (end - slashes > 0 && line.charAt(end - slashes - 1) == '\\') {
+            slashes++;
+        }
+        return slashes % 2 == 1;
     }
 
     // The part of a line that is shell: a workflow's run value, a Containerfile's RUN, a script
@@ -392,9 +461,17 @@ public final class CheckFetches {
         final Matcher instruction =
                 Pattern.compile("(?i)^(?:RUN|CMD|ENTRYPOINT)\\s+(.*)$").matcher(line);
         if (instruction.matches()) {
-            line = instruction.group(1);
+            line = instruction.group(1).replaceFirst("^(?:--\\S+\\s+)+", "");
             if (line.startsWith("[")) {
-                line = line.replaceAll("[\\[\\]\",]", " ");
+                // The exec form: each quoted string is one word, so a shell's script stays whole.
+                final List<String> words = new ArrayList<>();
+                final Matcher quoted = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(line);
+                while (quoted.find()) {
+                    words.add(quoted.group(1).replaceAll("\\\\(.)", "$1"));
+                }
+                final List<Finding> found = new ArrayList<>();
+                command(words, found);
+                return found;
             }
         }
         boolean item = false;
@@ -418,10 +495,17 @@ public final class CheckFetches {
     }
 
     private static String unwrap(String value) {
-        if (value.length() >= 2
-                && (value.charAt(0) == '"' || value.charAt(0) == '\'')
-                && value.charAt(value.length() - 1) == value.charAt(0)) {
-            return value.substring(1, value.length() - 1);
+        if (value.isEmpty() || (value.charAt(0) != '"' && value.charAt(0) != '\'')) {
+            return value;
+        }
+        final char quote = value.charAt(0);
+        int close = 1;
+        while (close < value.length() && value.charAt(close) != quote) {
+            close += quote == '"' && value.charAt(close) == '\\' ? 2 : 1;
+        }
+        // Only a YAML comment may follow the closing quote.
+        if (close < value.length() && value.substring(close + 1).matches("\\s*(?:#.*)?")) {
+            return value.substring(1, close);
         }
         return value;
     }
@@ -497,6 +581,7 @@ public final class CheckFetches {
                     } else if (text.startsWith("${", i)) {
                         final int end = text.indexOf('}', i);
                         final int stop = end < 0 ? length : end + 1;
+                        substitutions(text.substring(i, stop), findings);
                         word.append('?');
                         i = stop;
                     } else {
@@ -522,6 +607,19 @@ public final class CheckFetches {
                     i++;
                 }
                 case ';', '|', '&', '(', ')' -> {
+                    final boolean redirection =
+                            (c == '&' || c == '|')
+                                    && ((word.length() > 0
+                                                    && "<>".indexOf(word.charAt(word.length() - 1))
+                                                            >= 0)
+                                            || (c == '&' && text.startsWith("&>", i)));
+                    if (redirection) {
+                        // >&2, >|file and &>file are one word, not the end of a command.
+                        word.append(c);
+                        has = true;
+                        i++;
+                        continue;
+                    }
                     if (has) {
                         words.add(word.toString());
                         word.setLength(0);
@@ -547,13 +645,35 @@ public final class CheckFetches {
     private static int closing(String text, int open) {
         int depth = 0;
         for (int i = open; i < text.length(); i++) {
-            if (text.charAt(i) == '(') {
+            final char c = text.charAt(i);
+            if (c == '\\') {
+                i++;
+            } else if (c == '\'' || c == '"') {
+                // A parenthesis in quotes closes nothing.
+                final int end = text.indexOf(c, i + 1);
+                i = end < 0 ? text.length() : end;
+            } else if (c == '(') {
                 depth++;
-            } else if (text.charAt(i) == ')' && --depth == 0) {
+            } else if (c == ')' && --depth == 0) {
                 return i;
             }
         }
         return text.length();
+    }
+
+    /** The commands a text runs by {@code $(...)} or backquotes, and nothing else of it. */
+    private static void substitutions(String text, List<Finding> findings) {
+        for (int i = 0; i < text.length(); i++) {
+            if (text.startsWith("$(", i)) {
+                final int end = closing(text, i + 1);
+                scanShell(text.substring(i + 2, Math.max(i + 2, end)), findings);
+                i = end;
+            } else if (text.charAt(i) == '`') {
+                final int end = text.indexOf('`', i + 1);
+                scanShell(text.substring(i + 1, end < 0 ? text.length() : end), findings);
+                i = end < 0 ? text.length() : end;
+            }
+        }
     }
 
     private static void command(List<String> words, List<Finding> findings) {
@@ -562,8 +682,12 @@ public final class CheckFetches {
         while (i < n) {
             final String word = words.get(i);
             final String base = base(word);
+            final Matcher redirection = REDIRECTION.matcher(word);
             if (ASSIGNMENT.matcher(word).matches() || RESERVED.contains(word)) {
                 i++;
+            } else if (redirection.matches()) {
+                // A target written apart from its operator is the next word.
+                i += redirection.group(1).isEmpty() ? 2 : 1;
             } else if (base.equals("sudo") || base.equals("doas")) {
                 i =
                         skipOptions(
@@ -571,19 +695,28 @@ public final class CheckFetches {
                                 i + 1,
                                 Set.of("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"));
             } else if (base.equals("env")) {
-                i = skipOptions(words, i + 1, Set.of("-u", "-C", "-S"));
+                for (int k = i + 1; k + 1 < n && words.get(k).startsWith("-"); k++) {
+                    if (words.get(k).equals("-S") || words.get(k).equals("--split-string")) {
+                        // Its argument is a whole command line.
+                        scanShell(words.get(k + 1), findings);
+                        return;
+                    }
+                }
+                i = skipOptions(words, i + 1, Set.of("-u", "-C"));
             } else if (base.equals("command")) {
-                if (words.subList(i + 1, n).stream()
+                final int after = skipOptions(words, i + 1, Set.of());
+                // Only an option of the builtin itself asks where a program is.
+                if (words.subList(i + 1, after).stream()
                         .anyMatch(w -> w.equals("-v") || w.equals("-V"))) {
                     return;
                 }
-                i = skipOptions(words, i + 1, Set.of());
+                i = after;
             } else if (Set.of("exec", "nohup", "time", "builtin").contains(base)) {
                 i = skipOptions(words, i + 1, Set.of());
             } else if (base.equals("nice")) {
                 i = skipOptions(words, i + 1, Set.of("-n"));
             } else if (base.equals("timeout")) {
-                i = skipOptions(words, i + 1, Set.of("-s", "-k"));
+                i = skipOptions(words, i + 1, Set.of("-s", "-k", "--signal", "--kill-after"));
                 if (i < n && words.get(i).matches("[0-9.]+[smhd]?")) {
                     i++;
                 }
@@ -605,11 +738,44 @@ public final class CheckFetches {
                             sub(
                                     args,
                                     Set.of("install", "update"),
-                                    Set.of("-o", "-c", "-t"),
+                                    Set.of(
+                                            "-o",
+                                            "-c",
+                                            "-t",
+                                            "--option",
+                                            "--config-file",
+                                            "--target-release"),
                                     program);
-                    case "dnf" -> sub(args, Set.of("install"), Set.of("-c", "-x"), program);
+                    case "dnf" ->
+                            sub(
+                                    args,
+                                    Set.of("install"),
+                                    Set.of(
+                                            "-c",
+                                            "-x",
+                                            "--config",
+                                            "--exclude",
+                                            "--enablerepo",
+                                            "--disablerepo",
+                                            "--repo",
+                                            "--releasever",
+                                            "--setopt",
+                                            "--installroot"),
+                                    program);
                     case "docker", "podman" -> pull(args, program);
-                    case "skopeo" -> sub(args, Set.of("copy"), Set.of(), program);
+                    case "skopeo" ->
+                            sub(
+                                    args,
+                                    Set.of("copy"),
+                                    Set.of(
+                                            "--override-os",
+                                            "--override-arch",
+                                            "--override-variant",
+                                            "--policy",
+                                            "--registries-conf",
+                                            "--tmpdir",
+                                            "--command-timeout"),
+                                    program);
                     default -> null;
                 };
         if (rule != null) {
@@ -618,7 +784,7 @@ public final class CheckFetches {
         }
         if (SHELLS.contains(program)) {
             for (int k = 0; k < args.size() - 1; k++) {
-                if (args.get(k).matches("-[a-z]*c[a-z]*")) {
+                if (args.get(k).matches("-[A-Za-z]*c[A-Za-z]*")) {
                     scanShell(args.get(k + 1), findings);
                     return;
                 }
@@ -664,7 +830,15 @@ public final class CheckFetches {
     }
 
     private static @Nullable String pull(List<String> args, String program) {
-        final List<String> plain = args.stream().filter(arg -> !arg.startsWith("-")).toList();
+        final List<String> plain = new ArrayList<>();
+        for (int i = 0; i < args.size(); i++) {
+            if (!args.get(i).startsWith("-")) {
+                plain.add(args.get(i));
+            } else if (ENGINE_OPTIONS.contains(args.get(i))) {
+                // Its value is no verb.
+                i++;
+            }
+        }
         if (!plain.isEmpty() && plain.getFirst().equals("pull")) {
             return program + " pull";
         }

@@ -425,6 +425,32 @@ class ArtifactoryCommandTest {
                 .doesNotContain(TOKEN);
     }
 
+    // Prevents an address with no host name, with a space, a query or a password from reaching a
+    // request, where it would crash the run or send the token to a wrong place.
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {
+                "https://foo_bar.jfrog.io",
+                "https://bad host",
+                "https://fuinorg.jfrog.io?a=1",
+                "https://user:pw@fuinorg.jfrog.io",
+                "https://fuinorg.jfrog.io#x"
+            })
+    void anAddressOfNoPlainHostIsRefusedWithoutCrashing(String url) {
+        final ByteArrayOutputStream said = new ByteArrayOutputStream();
+        final PrintStream stream = new PrintStream(said, true, StandardCharsets.UTF_8);
+
+        final var client =
+                Main.artifactoryOf(
+                        "artifactory", Map.of("JF_URL", url, "JF_ACCESS_TOKEN", TOKEN), stream);
+
+        assertThat(client).as("no client for " + url).isNull();
+        assertThat(said.toString(StandardCharsets.UTF_8))
+                .contains("JF_URL must be the platform's https address")
+                .doesNotContain(TOKEN)
+                .doesNotContain("pw@");
+    }
+
     private int run(String... args) {
         final ArtifactoryCommand.Pause pause =
                 new ArtifactoryCommand.Pause() {

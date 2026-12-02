@@ -389,13 +389,12 @@ public final class Main {
             String command, Map<String, String> env, PrintStream err) {
         final String url = env.getOrDefault("JF_URL", "");
         final String token = env.getOrDefault("JF_ACCESS_TOKEN", "");
-        if (!url.startsWith("https://") || url.replaceAll("/+$", "").endsWith("/artifactory")) {
+        if (!plainPlatform(url)) {
+            // The address is not repeated when it may carry a password.
             err.println(
                     command
                             + ": JF_URL must be the platform's https address, without /artifactory;"
-                            + " it is '"
-                            + url
-                            + "'");
+                            + (url.contains("@") ? "" : " it is '" + url + "'"));
             return null;
         }
         if (token.isBlank()) {
@@ -408,6 +407,22 @@ public final class Main {
             return null;
         }
         return (Artifactory.Http) Artifactory.overHttp(URI.create(url), token);
+    }
+
+    /** An https address with a host name, and no user, query or fragment, outside /artifactory. */
+    private static boolean plainPlatform(String url) {
+        if (!url.startsWith("https://") || url.replaceAll("/+$", "").endsWith("/artifactory")) {
+            return false;
+        }
+        try {
+            final URI address = new URI(url);
+            return address.getHost() != null
+                    && address.getRawUserInfo() == null
+                    && address.getRawQuery() == null
+                    && address.getRawFragment() == null;
+        } catch (java.net.URISyntaxException ex) {
+            return false;
+        }
     }
 
     private static int artifactory(

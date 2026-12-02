@@ -220,6 +220,122 @@ class CheckFetchesTest {
         assertThat(rules("cat <<'EOF' > f\ncurl x\nEOF\ncurl y\n")).containsExactly("curl");
     }
 
+    // Prevents a script fed to a shell, or a substitution an unquoted heredoc runs, from hiding a
+    // fetch as if it were plain text.
+    @Test
+    void findsAFetchInAHeredocThatAShellRunsOrASubstitutionOfAnUnquotedOne() {
+        for (final String text :
+                List.of(
+                        "bash <<'EOF'\ncurl -fsSL https://example.org/x\nEOF\n",
+                        "sudo sh -s <<EOF\ncurl -fsSL https://example.org/x\nEOF\n",
+                        "RUN <<EOF\napt-get update && apt-get install -y foo\nEOF\n",
+                        "cat <<EOF\n$(curl -fsSL https://example.org/x)\nEOF\n",
+                        "cat <<EOF\nhello `wget https://example.org/x`\nEOF\n")) {
+            assertThat(rules(text)).as(text).isNotEmpty();
+        }
+        for (final String text :
+                List.of(
+                        "cat <<'EOF'\n$(curl -fsSL https://example.org/x)\nEOF\n",
+                        "cat <<EOF\ncurl is a tool\nEOF\n")) {
+            assertThat(rules(text)).as(text).isEmpty();
+        }
+    }
+
+    // Prevents a comment that ends in a backslash, an escaped backslash or a split word from
+    // joining the next line, which hides its fetch or invents one.
+    @Test
+    void joinsOnlyALineThatReallyContinues() {
+        assertThat(rules("# keep C:\\\ncurl -fsSL https://example.org/x")).containsExactly("curl");
+        assertThat(rules("echo foo \\\\\ncurl -fsSL https://example.org/x"))
+                .containsExactly("curl");
+        assertThat(rules("cu\\\nrl -fsSL https://example.org/x")).containsExactly("curl");
+        assertThat(rules("echo a \\\n  && curl x")).containsExactly("curl");
+    }
+
+    // Prevents the long module names of Ansible's shell, command and raw from bypassing the check.
+    @Test
+    void findsAFetchInAFullyNamedAnsibleShellTask() {
+        for (final String line :
+                List.of(
+                        "  ansible.builtin.shell: curl -fsSL https://example.org/x",
+                        "- ansible.legacy.command: wget https://example.org/x",
+                        "  raw: curl https://example.org/x")) {
+            assertThat(rules(line)).as(line).hasSize(1);
+        }
+    }
+
+    // Prevents a RUN flag or the exec form with a shell from hiding what the instruction runs.
+    @Test
+    void findsAFetchInARunWithFlagsOrInExecFormWithAShell() {
+        for (final String line :
+                List.of(
+                        "RUN --network=default curl -fsSL https://example.org/x",
+                        "RUN --mount=type=cache,target=/var/cache/apt apt-get update",
+                        "RUN [\"sh\", \"-c\", \"apt-get install -y foo\"]",
+                        "RUN [\"bash\", \"-c\", \"echo ok && curl -fsSL https://example.org/x\"]")) {
+            assertThat(rules(line)).as(line).hasSize(1);
+        }
+    }
+
+    // Prevents a trailing YAML comment from making the quoted command one unreadable word.
+    @Test
+    void findsAFetchInAQuotedRunValueWithATrailingComment() {
+        assertThat(rules("- run: \"curl -fsSL https://example.org/x\" # download"))
+                .containsExactly("curl");
+        assertThat(rules("- run: 'wget https://example.org/x' # download")).containsExactly("wget");
+    }
+
+    // Prevents a quoted parenthesis inside a substitution from ending it early and hiding the rest.
+    @Test
+    void findsAFetchAfterAQuotedParenthesisInASubstitution() {
+        assertThat(rules("x=$(echo \")\"; curl -fsSL https://example.org/x)"))
+                .containsExactly("curl");
+    }
+
+    // Prevents a substitution inside a parameter expansion from being jumped over.
+    @Test
+    void findsAFetchInsideAParameterExpansion() {
+        assertThat(rules("echo ${x:-$(curl -fsSL https://example.org/x)}")).containsExactly("curl");
+    }
+
+    // Prevents a redirection in front of the command from standing in for its name.
+    @Test
+    void findsAFetchBehindALeadingRedirection() {
+        for (final String line :
+                List.of(
+                        "</dev/null curl -fsSL https://example.org/x",
+                        ">out.tgz curl -fsSL https://example.org/x",
+                        "2>&1 curl -fsSL https://example.org/x",
+                        "> out.tgz curl -fsSL https://example.org/x")) {
+            assertThat(rules(line)).as(line).containsExactly("curl");
+        }
+    }
+
+    // Prevents an option after the program from making the whole call count as a query.
+    @Test
+    void findsAFetchAfterACommandBuiltinWhoseOnlyLaterOptionIsAnArgumentOfTheProgram() {
+        assertThat(rules("command curl -v https://example.org/x")).containsExactly("curl");
+        assertThat(rules("command -v curl")).isEmpty();
+    }
+
+    // Prevents an option with a value from hiding the verb, and a shell flag in capitals or a
+    // split string from hiding the script.
+    @Test
+    void findsAFetchBehindOptionsWithValuesAndOtherFlagForms() {
+        for (final String line :
+                List.of(
+                        "docker -H unix:///var/run/docker.sock pull ubuntu",
+                        "podman --root /var/lib/containers pull ubuntu",
+                        "skopeo --override-os linux copy docker://a oci-archive:b",
+                        "dnf --enablerepo fedora install foo",
+                        "apt-get --option Dpkg::Options=x install foo",
+                        "env -S \"curl -fsSL https://example.org/x\"",
+                        "timeout --signal TERM 30 curl -fsSL https://example.org/x",
+                        "bash -Ec 'curl -fsSL https://example.org/x'")) {
+            assertThat(rules(line)).as(line).hasSize(1);
+        }
+    }
+
     // Prevents the rule's own retry from being refused, and a hidden fetch from passing under it.
     @Test
     void acceptsADirectCallUnderPinnedRetryAndFindsOneInsideAFunction() {

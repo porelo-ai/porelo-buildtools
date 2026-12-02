@@ -319,6 +319,42 @@ class PinnedMirrorTest {
         assertThat(err.toString(StandardCharsets.UTF_8)).contains("JF_URL");
     }
 
+    // Prevents an address with no host, one that carries a password into messages, or one whose
+    // encoded slash the pinned rule's own script reads differently from being pinned.
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {
+                "https:///tool.tgz",
+                "https://user:secret@example.org/tool.tgz",
+                "https://example.org/a%2Fb.tgz"
+            })
+    void refusesAnAddressWithoutAHostWithUserInfoOrWithAnEncodedSlash(String url) {
+        assertThatThrownBy(() -> PinnedMirror.pin("a tool", url, "a".repeat(64), Path.of("p")))
+                .as("a refusal that never prints the user info")
+                .isInstanceOf(Stop.class)
+                .message()
+                .doesNotContain("secret");
+    }
+
+    // Prevents a repository that merely has a machines module from being read as
+    // porelo-buildtools, whose pins it does not hold.
+    @Test
+    void aMachinesModuleAloneDoesNotMakeARepositoryTheBuildtoolsOne() throws Exception {
+        Files.createDirectories(dir.resolve("machines"));
+        Files.writeString(
+                dir.resolve("machines/pom.xml"), "<project><artifactId>m</artifactId></project>");
+        Files.writeString(
+                dir.resolve("downloads.yml"),
+                "hosts:\n  - host: example.org\n    kind: file\n    mechanism: pinned_fetch\n"
+                        + "    pins:\n      - {url: 'https://example.org/k.asc', sha256: '"
+                        + "a".repeat(64)
+                        + "'}\n");
+
+        final Downloads.Pins pins = PinnedMirror.collect(dir);
+
+        assertThat(pins.files()).extracting(PinnedMirror.Pin::name).containsExactly("k.asc");
+    }
+
     private static String sha256(String text) {
         try {
             return HexFormat.of()

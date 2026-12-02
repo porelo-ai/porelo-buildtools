@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -56,6 +57,8 @@ final class RegistryMirror implements Downloads.ImageMirror {
                     + " application/vnd.docker.distribution.manifest.v2+json";
 
     private static final Pattern NAME = Pattern.compile("[a-z0-9]+(?:[._-]+[a-z0-9]+)*");
+
+    private static final Pattern TAG = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}");
 
     private static final Pattern REGISTRY = Pattern.compile("[a-z0-9]+(?:[.-][a-z0-9]+)*");
 
@@ -127,7 +130,12 @@ final class RegistryMirror implements Downloads.ImageMirror {
         final String registry = parts.group(1);
         final String path = parts.group(2).replaceFirst("(?<=[^/]):[^/:]+$", "");
         final String hex = parts.group(3);
+        final String tag = parts.group(2).substring(path.length());
+        // A registry host has a dot, or the first word is a repository of Docker Hub, which the
+        // image script refuses and the mirror has no path for; a tag is at most 128 of these.
         if (!REGISTRY.matcher(registry).matches()
+                || !registry.contains(".")
+                || !(tag.isEmpty() || TAG.matcher(tag.substring(1)).matches())
                 || !Pattern.compile(NAME + "(?:/" + NAME + ")*").matcher(path).matches()) {
             err.println(
                     "::error::"
@@ -210,12 +218,12 @@ final class RegistryMirror implements Downloads.ImageMirror {
         }
         try {
             if (!process.waitFor(FETCH_LIMIT.toSeconds(), TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+                stop(process);
                 throw Stop.unanswered(
                         script + " fetch of " + reference + " took longer than " + FETCH_LIMIT);
             }
         } catch (InterruptedException ex) {
-            process.destroyForcibly();
+            stop(process);
             Thread.currentThread().interrupt();
             throw Stop.unanswered("interrupted while " + script + " fetched " + reference, ex);
         }
@@ -228,6 +236,43 @@ final class RegistryMirror implements Downloads.ImageMirror {
                             + process.exitValue()
                             + ": "
                             + tail(log));
+        }
+    }
+
+    /**
+     * Kills the script and everything it started, and waits until they are gone. The script runs
+     * its tools in groups of their own, so ending {@code bash} alone leaves them writing into the
+     * folder that is removed next; the list is taken first because a killed parent hands its
+     * children to init.
+     */
+    private static void stop(Process process) {
+        final List<ProcessHandle> children = process.descendants().toList();
+        process.destroyForcibly();
+        children.forEach(ProcessHandle::destroyForcibly);
+        boolean interrupted = false;
+        try {
+            for (final ProcessHandle child : children) {
+                try {
+                    child.onExit().get(10, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    interrupted = true;
+                } catch (java.util.concurrent.ExecutionException
+                        | java.util.concurrent.TimeoutException ex) {
+                    // Nothing more can be done to a process that does not end.
+                }
+            }
+            while (true) {
+                try {
+                    process.waitFor(10, TimeUnit.SECONDS);
+                    break;
+                } catch (InterruptedException ex) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -253,8 +298,14 @@ final class RegistryMirror implements Downloads.ImageMirror {
         if (reply.status() / 100 != 2) {
             throw refusal("HEAD", reply);
         }
-        final String answered = reply.headers().firstValue("Docker-Content-Digest").orElse(digest);
-        if (what.startsWith("manifests/") && !answered.equals(digest)) {
+        final boolean manifest = what.startsWith("manifests/");
+        final String answered =
+                reply.headers().firstValue("Docker-Content-Digest").orElse(manifest ? "" : digest);
+        if (manifest && answered.isEmpty()) {
+            // A proxy or an error page can answer 200 for anything; only the digest proves it.
+            return false;
+        }
+        if (manifest && !answered.equals(digest)) {
             throw new IOException(
                     "HEAD "
                             + reply.address()
@@ -332,7 +383,8 @@ final class RegistryMirror implements Downloads.ImageMirror {
         }
         final URI location;
         try {
-            location = started.address().resolve(header);
+            // A fragment would swallow the digest query appended after it.
+            location = started.address().resolve(header.replaceFirst("#.*$", ""));
         } catch (IllegalArgumentException ex) {
             throw new IOException(
                     "POST " + started.address() + " named a Location that is no address", ex);

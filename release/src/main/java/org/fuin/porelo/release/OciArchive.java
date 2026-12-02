@@ -151,6 +151,13 @@ final class OciArchive {
                     if (!kind.equals("folder")) {
                         throw Stop.refused("the archive holds the folder " + name);
                     }
+                    if (length != 0) {
+                        throw Stop.refused(
+                                "the archive holds the folder "
+                                        + name
+                                        + " with a size of "
+                                        + length);
+                    }
                     continue;
                 }
                 if (type != '0' && type != 0) {
@@ -487,8 +494,9 @@ final class OciArchive {
             } catch (NumberFormatException ex) {
                 throw Stop.refused("the archive holds a pax record that is cut off", ex);
             }
+            // Compared by subtraction: a length near the largest number would wrap the sum.
             if (length <= space - at + 1
-                    || at + length > records.length
+                    || length > records.length - at
                     || records[(int) (at + length - 1)] != '\n') {
                 throw Stop.refused("the archive holds a pax record that is cut off");
             }

@@ -473,6 +473,66 @@ class DownloadsTest {
                 .hasMessageContaining("build first");
     }
 
+    // Prevents a definition read by the pom's property from following a link or a path with
+    // dot-dot segments out of the repository.
+    @Test
+    void refusesAFilteredDefinitionThatLeadsOutOfTheRepository() throws IOException {
+        final Path outside = Files.createTempDirectory("outside-");
+        try {
+            Files.writeString(
+                    outside.resolve("x.yaml"),
+                    "install:\n  artifacts:\n    - url: https://example.org/o-1\n      sha256: "
+                            + DIGEST
+                            + "\n");
+            write(
+                    "linked/pom.xml",
+                    AgentRepository.pom(
+                            "porelo-agent-linked",
+                            "1.0.0-SNAPSHOT",
+                            "1.0.0",
+                            java.util.Map.of(
+                                    "porelo.release.definition",
+                                    "src/main/resources/agent/x.yaml")));
+            Files.createDirectories(dir.resolve("linked/target/classes/agent"));
+            Files.createSymbolicLink(
+                    dir.resolve("linked/target/classes/agent/x.yaml"), outside.resolve("x.yaml"));
+            write(
+                    "dotted/pom.xml",
+                    AgentRepository.pom(
+                            "porelo-agent-dotted",
+                            "1.0.0-SNAPSHOT",
+                            "1.0.0",
+                            java.util.Map.of(
+                                    "porelo.release.definition",
+                                    "src/main/resources/../../../../"
+                                            + outside.getFileName()
+                                            + "/x.yaml")));
+
+            assertThatThrownBy(() -> resolve("      - {definition: linked}\n"))
+                    .isInstanceOfSatisfying(
+                            Stop.class, stop -> assertThat(stop.code()).isEqualTo(Stop.REFUSED))
+                    .hasMessageContaining("leads out of the repository");
+            assertThatThrownBy(() -> resolve("      - {definition: dotted}\n"))
+                    .isInstanceOf(Stop.class);
+        } finally {
+            Files.deleteIfExists(outside.resolve("x.yaml"));
+            Files.deleteIfExists(outside);
+        }
+    }
+
+    // Prevents a path with a NUL character from ending the run with a stack trace instead of a
+    // refusal.
+    @Test
+    void refusesAPathWithANulCharacterAsAFaultOfTheFile() {
+        assertThatThrownBy(
+                        () ->
+                                parse(
+                                        host("    pins:\n      - {file: a.txt}\n")
+                                                + "check: [\"a\\u0000b\"]\n"))
+                .isInstanceOfSatisfying(
+                        Stop.class, stop -> assertThat(stop.code()).isEqualTo(Stop.REFUSED));
+    }
+
     // Prevents a literal pin from being lost in the resolution.
     @Test
     void resolvesALiteralPin() throws Stop {

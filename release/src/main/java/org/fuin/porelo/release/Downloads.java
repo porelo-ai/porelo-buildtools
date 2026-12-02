@@ -419,7 +419,12 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
     /** A relative path inside the repository, written with slashes and no {@code ..}. */
     private static String path(@Nullable Object value, String origin, String where) throws Stop {
         final String text = text(value, origin, where);
-        final Path path = Path.of(text);
+        final Path path;
+        try {
+            path = Path.of(text);
+        } catch (java.nio.file.InvalidPathException ex) {
+            throw fault(origin, where, "is " + text.replace('\0', '?') + ", not a path");
+        }
         if (path.isAbsolute() || text.startsWith("/") || text.contains("\\")) {
             throw fault(origin, where, "is " + text + ", which must be a relative path");
         }
@@ -611,12 +616,30 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
                 inside(root, ".".equals(module) ? named : module + "/" + named);
             }
         } else {
-            final Pom pom = Pom.read(directory.resolve("pom.xml"));
+            final Path pomFile = directory.resolve("pom.xml");
+            if (Files.exists(pomFile)) {
+                inside(root, pomFile);
+            }
+            final Pom pom = Pom.read(pomFile);
             final String declared = pom.optional(Release.PREFIX + "definition");
             if (declared == null) {
                 throw Stop.refused(pom.file() + " declares no " + Release.PREFIX + "definition");
             }
-            filtered = Release.filtered(pom, pom.root().resolve(declared));
+            try {
+                filtered = Release.filtered(pom, pom.root().resolve(declared));
+            } catch (IllegalArgumentException ex) {
+                throw Stop.refused(
+                        pom.file()
+                                + ": "
+                                + Release.PREFIX
+                                + "definition "
+                                + declared
+                                + " is no path here",
+                        ex);
+            }
+            if (Files.exists(filtered)) {
+                inside(root, filtered);
+            }
         }
         if (!Files.isRegularFile(filtered)) {
             throw Stop.unanswered(
@@ -742,7 +765,14 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
 
     /** A path of the repository that exists, is no link out and stays inside. */
     static Path inside(Path root, String relative) throws Stop {
-        final Path file = root.resolve(relative);
+        return inside(root, root.resolve(relative), relative);
+    }
+
+    private static Path inside(Path root, Path file) throws Stop {
+        return inside(root, file, file.toString());
+    }
+
+    private static Path inside(Path root, Path file, String relative) throws Stop {
         try {
             final Path real = file.toRealPath();
             if (!real.startsWith(root.toRealPath())) {
