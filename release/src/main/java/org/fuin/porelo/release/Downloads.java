@@ -515,11 +515,27 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
      *     key or holds something that is not a pin; unanswered when a definition is not built
      */
     Pins resolve(Path root) throws Stop {
+        return resolve(root, ref -> true);
+    }
+
+    /**
+     * Reads every pin a checkout holds without a build: all but the built definitions'.
+     *
+     * @param root the repository
+     * @throws Stop refused as {@link #resolve(Path)} is
+     */
+    void resolveUnbuilt(Path root) throws Stop {
+        resolve(root, ref -> !(ref instanceof Definition));
+    }
+
+    private Pins resolve(Path root, java.util.function.Predicate<PinRef> asked) throws Stop {
         final List<PinnedMirror.Pin> files = new ArrayList<>();
         final List<Image> images = new ArrayList<>();
         for (final Host host : hosts) {
             for (final PinRef ref : host.pins()) {
-                resolve(root, host, ref, files, images);
+                if (asked.test(ref)) {
+                    resolve(root, host, ref, files, images);
+                }
             }
         }
         return new Pins(List.copyOf(files), List.copyOf(images));

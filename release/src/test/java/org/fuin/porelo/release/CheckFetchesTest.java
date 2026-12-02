@@ -81,6 +81,32 @@ class CheckFetchesTest {
         assertThat(rules("skopeo copy docker://a docker://b")).containsExactly("skopeo copy");
     }
 
+    // Prevents a pin that names nothing from being found only by the publish that copies it.
+    @Test
+    void refusesAPinThatNamesNothing() throws IOException {
+        repository(
+                """
+                hosts:
+                  - host: example.org
+                    kind: file
+                    mechanism: pinned_fetch
+                    pins:
+                      - file: wrapper.properties
+                        url: distributionUrlX
+                        sha256: distributionSha256Sum
+                      - definition: agent
+                """);
+        write(
+                "wrapper.properties",
+                "distributionUrl=https://example.org/f.zip\ndistributionSha256Sum="
+                        + "a".repeat(64)
+                        + "\n");
+        write(".github/workflows/build.yml", "jobs: {}\n");
+
+        assertThat(check()).as(errors()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("distributionUrlX");
+    }
+
     // Prevents a fetch hidden behind a prefix, a path, a pipe or a substitution.
     @Test
     void findsAFetchBehindPrefixesPathsPipesAndSubstitutions() {

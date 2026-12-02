@@ -108,6 +108,8 @@ public final class CheckFetches {
         try {
             downloads = Downloads.read(root);
             real = root.toRealPath();
+            // A pin that names nothing would show only in the publish that copies it.
+            downloads.resolveUnbuilt(root);
         } catch (Stop stop) {
             err.println("::error::check-fetches: " + stop.getMessage());
             return stop.code();

@@ -144,6 +144,9 @@ Only files git tracks are searched (`git ls-files`), so ignored output such as `
 Containerfile in it is never read; outside a git checkout, or when git fails, the command ends unanswered (exit 2)
 and says why.
 
+It also reads every pin a checkout holds, all but the definitions, which need a build, so a pin that names nothing is
+refused in a pull request and not first by the publish that copies it.
+
 An empty set of searched files is a failure, not a pass, and so is a `check:` directory that holds nothing to search
 or does not exist; a directory whose only files are exempt holds something to search. Every finding is one line naming the file, the line and the command; the exit code is 1 when there
 is a finding or a fault in `downloads.yml`.
