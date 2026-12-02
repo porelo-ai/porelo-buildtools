@@ -9,6 +9,7 @@ nav:
     - Pinned downloads: pinned-downloads.md
     - Pinned downloads in detail: pinned-downloads-details.md
     - The downloads.yml form: downloads-yml.md
+    - Agent adapter fetches: adapter-fetches.md
     - Publishing: publishing.md
     - Publishing in detail: publishing-details.md
     - The stories library: stories.md
