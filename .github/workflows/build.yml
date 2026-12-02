@@ -351,8 +351,8 @@ jobs:
                   fi
                   ./mvnw -B deploy -P"$PORELO_DEPLOY_PROFILE" -Dgpg.signer=bc -s settings.xml -DskipTests
 
-            # Every file this repository pins goes into the organization's Artifactory by its digest, where a pinned
-            # download whose own source fails is fetched from. The command from this commit's own build, built before
+            # Every file and image this repository pins goes into the organization's Artifactory by its digest, where a
+            # pinned download whose own source fails is fetched from. The command from this commit's own build, built before
             # the token is in reach; main on github.com alone, whose Artifactory it is.
             - name: Build the command that fills the mirror
               if: github.ref == 'refs/heads/main' && github.server_url == 'https://github.com'
@@ -362,9 +362,16 @@ jobs:
                   ./mvnw -B -q -s settings.xml -pl release dependency:build-classpath \
                       -Dmdep.outputFile=target/mirror-cp.txt
 
-            # A file already there is left alone; any other is fetched from its pinned address, checked against its
-            # digest and uploaded with its checksums. The token reaches the command through its environment alone.
-            - name: The pinned files in the mirror
+            # Fetches the images before they are copied; it never sees the token.
+            - name: skopeo, by version
+              if: github.ref == 'refs/heads/main' && github.server_url == 'https://github.com'
+              uses: ./.github/actions/porelo-fetch/packages
+              with:
+                  packages: skopeo=1.21.0~pre1-2build1
+
+            # What is already there is left alone; anything else is fetched from its pinned address, checked against
+            # its digest and uploaded with it. The token reaches the command through its environment alone.
+            - name: The pinned files and images in the mirrors
               if: github.ref == 'refs/heads/main' && github.server_url == 'https://github.com'
               env:
                   JF_URL: ${{ vars.JF_URL }}

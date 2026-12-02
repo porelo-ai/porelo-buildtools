@@ -47,3 +47,9 @@ jobs:
                   ./mvnw -B -q -s settings.xml -pl release dependency:build-classpath -Dmdep.outputFile=target/cp.txt
                   java -cp "release/target/classes:$(cat release/target/cp.txt)" org.fuin.porelo.release.Main \
                       check-workflows
+
+            # A workflow moved alone meets no unit test, so its fetches are held to the shared scripts here.
+            - name: Every fetch through the shared scripts
+              run: |
+                  java -cp "release/target/classes:$(cat release/target/cp.txt)" org.fuin.porelo.release.Main \
+                      check-fetches

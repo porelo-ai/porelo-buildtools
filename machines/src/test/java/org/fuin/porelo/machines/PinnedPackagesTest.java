@@ -30,8 +30,6 @@ class PinnedPackagesTest {
 
     private static final Path SHARED = Path.of("../.github/actions/porelo-fetch");
 
-    private static final Path SCRIPT = SHARED.resolve("porelo-packages.sh");
-
     @TempDir Path dir;
 
     // Prevents the sources of another release or distribution from being written onto a machine.
@@ -245,7 +243,7 @@ class PinnedPackagesTest {
                 .doesNotContain("azure.archive")
                 .doesNotContain("security.ubuntu.com");
         assertThat(Files.readString(dir.resolve("root/etc/apt/porelo-mirrors/ubuntu.list")))
-                .isEqualTo(Files.readString(SHARED.resolve("mirrors/ubuntu.list")));
+                .isEqualTo(Files.readString(dir.resolve("fetch/mirrors/ubuntu.list")));
         assertThat(Files.readString(dir.resolve("root/etc/apt/sources.list.d/ubuntu.sources")))
                 .contains("URIs: mirror+file:/etc/apt/porelo-mirrors/ubuntu.list")
                 .contains("Suites: noble noble-updates noble-security")
@@ -282,7 +280,7 @@ class PinnedPackagesTest {
         assertThat(
                         Files.readString(
                                 dir.resolve("root/etc/apt/porelo-mirrors/debian-security.list")))
-                .isEqualTo(Files.readString(SHARED.resolve("mirrors/debian-security.list")));
+                .isEqualTo(Files.readString(dir.resolve("fetch/mirrors/debian-security.list")));
         assertThat(Files.readString(dir.resolve("root/etc/apt/sources.list.d/debian.sources")))
                 .contains("URIs: mirror+file:/etc/apt/porelo-mirrors/debian.list")
                 .contains("URIs: mirror+file:/etc/apt/porelo-mirrors/debian-security.list")
@@ -487,13 +485,71 @@ class PinnedPackagesTest {
 
     private record Ran(String out, int exit) {}
 
+    /** A copy whose mirrors are closed local ports, so no test asks a real one. */
+    private Path script() throws IOException {
+        final Path folder = dir.resolve("fetch");
+        if (!Files.exists(folder)) {
+            Files.createDirectories(folder.resolve("mirrors"));
+            for (final String name : List.of("pinned.sh", "porelo-packages.sh")) {
+                Files.copy(SHARED.resolve(name), folder.resolve(name));
+            }
+            for (final String name : List.of("ubuntu", "debian", "debian-security", "fedora")) {
+                list(name, "http://127.0.0.1:1/", "http://127.0.0.1:2/");
+            }
+        }
+        return folder.resolve("porelo-packages.sh").toAbsolutePath();
+    }
+
+    private void list(String name, String... mirrors) throws IOException {
+        final StringBuilder lines = new StringBuilder();
+        for (int i = 0; i < mirrors.length; i++) {
+            lines.append(mirrors[i]).append("\tpriority:").append(i + 1).append('\n');
+        }
+        Files.writeString(dir.resolve("fetch/mirrors/" + name + ".list"), lines.toString());
+    }
+
+    // Prevents a mirror that accepts and never answers from holding every apt call for minutes.
+    @Test
+    void aMirrorThatStallsIsAskedLast() throws Exception {
+        machine("ubuntu", "24.04", "noble");
+        script();
+        try (java.net.ServerSocket stalled =
+                        new java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress());
+                java.net.ServerSocket good =
+                        new java.net.ServerSocket(
+                                0, 5, java.net.InetAddress.getLoopbackAddress())) {
+            Thread.ofVirtual()
+                    .start(
+                            () -> {
+                                try (java.net.Socket socket = good.accept()) {
+                                    socket.getInputStream().read(new byte[4096]);
+                                    socket.getOutputStream()
+                                            .write(
+                                                    "HTTP/1.1 200 OK\r\n\r\n"
+                                                            .getBytes(StandardCharsets.US_ASCII));
+                                } catch (IOException ex) {
+                                    // The test fails on the order then.
+                                }
+                            });
+            final String first = "http://127.0.0.1:" + stalled.getLocalPort() + "/";
+            final String second = "http://127.0.0.1:" + good.getLocalPort() + "/";
+            list("ubuntu", first, second);
+
+            final Ran ran = run("mirrors", "ubuntu-24.04");
+
+            assertThat(ran.exit()).as(ran.out()).isZero();
+            assertThat(Files.readString(dir.resolve("root/etc/apt/porelo-mirrors/ubuntu.list")))
+                    .as("the mirror that answers first")
+                    .isEqualTo(second + "\tpriority:1\n" + first + "\tpriority:2\n");
+        }
+    }
+
     private Ran run(String... args) throws IOException, InterruptedException {
         if (!Files.exists(dir.resolve("bin"))) {
             // A machine that no test described still gets no real package manager.
             machine("ubuntu", "24.04", "noble");
         }
-        final List<String> command =
-                new ArrayList<>(List.of("bash", SCRIPT.toAbsolutePath().toString()));
+        final List<String> command = new ArrayList<>(List.of("bash", script().toString()));
         command.addAll(List.of(args));
         final ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
         builder.environment().put("PATH", dir.resolve("bin") + ":" + System.getenv("PATH"));

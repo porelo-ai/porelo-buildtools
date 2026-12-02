@@ -57,7 +57,9 @@ packages_answers() { # <url>: succeeds when the mirror answers a request for it 
 
 packages_asked() { # <host> <path>
     local line
-    exec 8<>"/dev/tcp/$1/80" || return 1
+    local port=80
+    [[ $1 != *:* ]] || port=${1##*:}
+    exec 8<>"/dev/tcp/${1%%:*}/$port" || return 1
     printf 'HEAD %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' "$2" "$1" >&8
     IFS= read -r line <&8
     [[ $line =~ ^HTTP/1\.[01]\ [23] ]]
