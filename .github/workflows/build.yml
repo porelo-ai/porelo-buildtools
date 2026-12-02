@@ -106,7 +106,12 @@ jobs:
                   ./mvnw -B -s settings.xml deploy -Pcentral-sonatype-release -Dgpg.skip -DskipTests \
                       -DcentralBaseUrl=http://127.0.0.1:9 -DcentralSnapshotsUrl=http://127.0.0.1:9/ \
                       > target/deploy-dry-run.log 2>&1 || true
-                  ./mvnw -B -q -s settings.xml -pl release exec:java@check-deploy
+                  ./mvnw -B -q -s settings.xml -pl release exec:java@check-deploy || {
+                      # Maven's own words, which the log alone holds.
+                      grep -nE '^\[(ERROR|WARNING)\]|BUILD' target/deploy-dry-run.log || true
+                      tail -n 80 target/deploy-dry-run.log
+                      exit 1
+                  }
 
             # The job's last step, even after a failure: the local Maven repository, when this job fetched into it, the
             # one entry the others restore. Only this job saves it, so two jobs of one run never race for its key.
