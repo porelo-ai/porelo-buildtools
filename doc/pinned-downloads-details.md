@@ -169,18 +169,35 @@ one rule holds both to the same base, the same 10 min, `PinnedRetry.FIRST_SOURCE
 
 `porelo-release pinned-mirror [<root>]`, run in a porelo-buildtools checkout, reads every file the checkout pins: the
 GraalVM for Linux and Windows from `machines/pom.xml`, shfmt from `.github/actions/pinned-jdk/action.yml`, and the
-musl toolchain and its zlib from the musl installer. For each:
+musl toolchain and its zlib from the musl installer, and every image `machines/pom.xml` pins as `machines.image.*`
+with its `.digest`; then every pin `downloads.yml` names. For each file:
 
 - a file already under `pinned/<sha256>/<name>` is left alone;
 - any other is fetched from its pinned address by the rule, checked against its digest, and uploaded by the code of
   `artifactory put`, which sends its SHA-1 and SHA-256, so Artifactory refuses bytes that do not match them.
 
-A pin that fails does not keep the others out.
+For each image, by the Docker registry API of `JF_URL`'s host, at the repository
+`porelo-images/<registry>/<path>`:
+
+- an image whose manifest is already there by its digest is left alone and nothing is fetched;
+- any other is fetched by `porelo-image.sh fetch` of the checkout, with no token in its environment and
+  `PORELO_IMAGE_MIRROR` empty, so the copy never comes from the mirror itself; a missing script or `skopeo` ends
+  the image unanswered;
+- the OCI archive is read strictly (regular files `index.json`, `oci-layout` and `blobs/sha256/<hex>` only; a link,
+  another name or a `..` is refused) and every blob is checked against its name before the first upload;
+- the walk from the asked digest takes the index, the manifests, the configs and the layers, and refuses a media type
+  it does not know and a layer marked foreign or non-distributable;
+- then the blobs the registry lacks go up, the child manifests after them, the index last, each by its digest with its
+  own media type. The token goes as a header to `JF_URL`'s host alone: a redirect is not followed and an upload
+  address on another host is refused.
+
+A refusal is said with the service's status and words, bounded and without the token. A 5xx or no answer is asked
+again by the pauses of the files' copy. A pin that fails does not keep the others out.
 
 | Code | When |
 |---|---|
-| 1 | a file did not match, or a source answered 404 |
-| 2 | a source or Artifactory did not answer |
+| 1 | a file did not match, or a source answered 404; an image's archive held something it must not, or the registry refused it |
+| 2 | a source, Artifactory or the registry did not answer; `porelo-image.sh` or `skopeo` is missing or failed |
 
 - **In the Build:** the Publish job runs it on `main` on github.com, with `JF_URL` and `JF_ACCESS_TOKEN`, after the
   jars are deployed.

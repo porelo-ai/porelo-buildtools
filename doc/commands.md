@@ -55,7 +55,7 @@ Writes and moves:
 - records an agent's pinned CLI artifacts in the package's bill;
 - moves named pins;
 - deletes old snapshot packages from Artifactory (`prune-snapshots`);
-- fills the organization's Artifactory with every file this repository pins (`pinned-mirror`), the pins named in `downloads.yml` included ([its form](downloads-yml.md));
+- fills the organization's Artifactory with every file and image this repository pins (`pinned-mirror`), the pins named in `downloads.yml` and the images of `machines/pom.xml` included ([its form](downloads-yml.md); images go to `porelo-images` by the registry API, which needs `skopeo` and the repository's `porelo-image.sh`);
 - refuses a bare fetch outside the shared scripts (`check-fetches`).
 
 ## What `check-citations` reads

@@ -183,6 +183,39 @@ final class PinnedMirror {
     }
 
     /**
+     * The images a porelo-buildtools checkout pulls by digest: every {@code machines.image.<name>}
+     * of {@code machines/pom.xml} with its {@code .digest}, in the order of their names.
+     *
+     * @param root the checkout
+     * @return the images, as {@code <reference>@sha256:<digest>}
+     * @throws Stop refused when an image has no digest or one that is none
+     */
+    static List<Downloads.Image> images(Path root) throws Stop {
+        final Pom machines = Pom.read(root.resolve("machines").resolve("pom.xml"));
+        final List<Downloads.Image> images = new ArrayList<>();
+        for (final String property : new java.util.TreeSet<>(machines.properties().keySet())) {
+            if (!property.matches("machines\\.image\\.[a-z0-9-]+")) {
+                continue;
+            }
+            final String reference =
+                    machines.required(property) + "@" + machines.required(property + ".digest");
+            if (!Downloads.IMAGE.matcher(reference).matches()) {
+                throw Stop.refused(
+                        machines.file()
+                                + " pins "
+                                + property
+                                + " as "
+                                + reference
+                                + ", which is no image by sha256 digest");
+            }
+            images.add(
+                    new Downloads.Image(
+                            "the image " + property + " (machines/pom.xml)", reference));
+        }
+        return List.copyOf(images);
+    }
+
+    /**
      * Every pin of a repository: the ones this repository's own program reads (only a
      * porelo-buildtools checkout has one) and the ones its {@code downloads.yml} names, a file both
      * name once.
@@ -198,7 +231,7 @@ final class PinnedMirror {
             throw Stop.refused(root + " has no " + Downloads.FILE + " and no pins of its own");
         }
         final List<Pin> files = new ArrayList<>(own ? pins(root) : List.of());
-        final List<Downloads.Image> images = new ArrayList<>();
+        final List<Downloads.Image> images = new ArrayList<>(own ? images(root) : List.of());
         if (named) {
             final Downloads.Pins resolved = Downloads.read(root).resolve(root);
             for (final Pin pin : resolved.files()) {
@@ -206,7 +239,11 @@ final class PinnedMirror {
                     files.add(pin);
                 }
             }
-            images.addAll(resolved.images());
+            for (final Downloads.Image image : resolved.images()) {
+                if (images.stream().noneMatch(held -> held.reference().equals(image.reference()))) {
+                    images.add(image);
+                }
+            }
         }
         return new Downloads.Pins(List.copyOf(files), List.copyOf(images));
     }

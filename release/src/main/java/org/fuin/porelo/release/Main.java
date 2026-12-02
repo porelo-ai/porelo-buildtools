@@ -409,9 +409,10 @@ public final class Main {
         if (rest.size() > 1 || (rest.size() == 1 && rest.getFirst().startsWith("--"))) {
             return usage(err, PinnedMirror.USAGE);
         }
+        final Path root = Path.of(rest.isEmpty() ? "." : rest.getFirst());
         final Downloads.Pins pins;
         try {
-            pins = PinnedMirror.collect(Path.of(rest.isEmpty() ? "." : rest.getFirst()));
+            pins = PinnedMirror.collect(root);
         } catch (Stop ex) {
             err.println("::error::pinned-mirror: " + ex.getMessage());
             return ex.code();
@@ -428,7 +429,22 @@ public final class Main {
                         out,
                         err,
                         Thread::sleep),
-                Downloads.notWired(err));
+                new RegistryMirror(
+                        URI.create(env.getOrDefault("JF_URL", "")),
+                        env.getOrDefault("JF_ACCESS_TOKEN", ""),
+                        RegistryMirror.script(root),
+                        env,
+                        scratch(env),
+                        new ArtifactoryCommand(artifactory, out, err, Thread::sleep),
+                        out,
+                        err));
+    }
+
+    /** Where an image is unpacked: the runner's temporary folder, which has the room, when set. */
+    private static java.nio.file.@org.jspecify.annotations.Nullable Path scratch(
+            Map<String, String> env) {
+        final String temp = env.getOrDefault("RUNNER_TEMP", "");
+        return temp.isBlank() ? null : Path.of(temp);
     }
 
     private static int checkFetches(List<String> rest, PrintStream out, PrintStream err) {

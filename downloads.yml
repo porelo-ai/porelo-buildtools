@@ -57,6 +57,11 @@ hosts:
     kind: image
     mechanism: none
     reason: Porelo itself pulls the task image's base and asks no second source.
+  # The images a machine snapshot pulls by digest, named docker.io in the references the pom holds.
+  - host: docker.io
+    kind: image
+    mechanism: porelo-image
+    reason: The machine images' digests are pinned as machines.image.* in machines/pom.xml, which the Pin classes read.
   # Reads of what is newest or of what a rented machine is; the answer has no digest.
   - host: api.github.com
     kind: api

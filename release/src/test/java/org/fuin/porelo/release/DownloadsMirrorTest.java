@@ -249,30 +249,4 @@ class DownloadsMirrorTest {
         assertThat(run()).isZero();
         assertThat(web.asked).as("nothing fetched again").isEmpty();
     }
-
-    // Prevents an image from being skipped quietly while the script that copies it is not wired:
-    // the command cannot answer.
-    @Test
-    void cannotAnswerForAnImageWhileTheImageScriptIsNotWired() throws Stop, IOException {
-        write(
-                "downloads.yml",
-                "hosts:\n  - host: registry.example.invalid\n    kind: image\n    mechanism: porelo-image\n"
-                        + "    pins:\n      - {file: Containerfile}\n");
-        write("Containerfile", "FROM ubuntu:26.04@sha256:" + "c".repeat(64) + "\n");
-        final PrintStream errors = new PrintStream(err, true, StandardCharsets.UTF_8);
-
-        final int code =
-                Downloads.copy(
-                        PinnedMirror.collect(dir),
-                        PinnedMirror.of(
-                                Artifactory.overHttp(URI.create("http://127.0.0.1:1"), "token"),
-                                web,
-                                errors,
-                                errors,
-                                time -> {}),
-                        Downloads.notWired(errors));
-
-        assertThat(code).isEqualTo(Stop.UNANSWERED);
-        assertThat(errors()).contains("the image script is not wired in yet");
-    }
 }

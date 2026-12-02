@@ -483,9 +483,7 @@ class DownloadsTest {
                 .extracting(PinnedMirror.Pin::name)
                 .contains("apache-maven-3.9.15-bin.zip", "public");
         assertThat(pins.images())
-                .extracting(Downloads.Image::reference)
-                .singleElement()
-                .asString()
-                .contains("@sha256:");
+                .as("the machine images are the pom's, which collect adds, not this file's")
+                .isEmpty();
     }
 }

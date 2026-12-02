@@ -242,6 +242,51 @@ class PinnedMirrorTest {
                 .matches("https://zlib\\.net/fossils/zlib-[0-9.]+\\.tar\\.gz");
     }
 
+    // Prevents a task image of the machine snapshots from being left out of the mirror: the pom
+    // holds their digests, which downloads.yml cannot name.
+    @Tag("documents")
+    @Test
+    void collectsTheImagesTheMachinesPomPinsBesideTheFiles() throws Stop {
+        final Pom machines = Pom.read(Path.of("..", "machines", "pom.xml"));
+
+        final Downloads.Pins pins = PinnedMirror.collect(Path.of(".."));
+
+        assertThat(pins.images())
+                .extracting(Downloads.Image::reference)
+                .as("each machines.image.* with its digest, by name")
+                .containsExactly(
+                        machines.required("machines.image.alpine")
+                                + "@"
+                                + machines.required("machines.image.alpine.digest"),
+                        machines.required("machines.image.registry")
+                                + "@"
+                                + machines.required("machines.image.registry.digest"),
+                        machines.required("machines.image.ubuntu")
+                                + "@"
+                                + machines.required("machines.image.ubuntu.digest"));
+        assertThat(pins.images())
+                .extracting(Downloads.Image::what)
+                .allSatisfy(what -> assertThat(what).contains("machines/pom.xml"));
+        assertThat(pins.files()).as("the files are still all there").hasSizeGreaterThanOrEqualTo(5);
+    }
+
+    // Prevents an image pinned by a tag alone from being mirrored as if it were fixed bytes.
+    @Test
+    void refusesAnImageThePomPinsWithoutADigest() throws IOException {
+        Files.createDirectories(dir.resolve("machines"));
+        Files.writeString(
+                dir.resolve("machines/pom.xml"),
+                "<project><artifactId>porelo-machines</artifactId><properties>"
+                        + "<machines.image.ubuntu>docker.io/library/ubuntu:24.04</machines.image.ubuntu>"
+                        + "<machines.image.ubuntu.digest>latest</machines.image.ubuntu.digest>"
+                        + "</properties></project>");
+
+        assertThatThrownBy(() -> PinnedMirror.images(dir))
+                .isInstanceOf(Stop.class)
+                .hasMessageContaining("machines.image.ubuntu")
+                .hasMessageContaining("no image by sha256 digest");
+    }
+
     // Prevents a pin left out because a file no longer names it the way it is read.
     @Test
     void refusesACheckoutThatDoesNotNameAPinAsExpected() throws IOException {

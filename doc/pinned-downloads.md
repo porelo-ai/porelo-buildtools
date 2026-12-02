@@ -175,5 +175,5 @@ fails. Run this in a porelo-buildtools checkout:
 porelo-release pinned-mirror [<root>]
 ```
 
-It uploads each pinned file the mirror does not hold yet. The Build's Publish job runs it on `main` on github.com. The
+It uploads each pinned file and each pinned image the mirror does not hold yet; an image needs `skopeo` on the machine. The Build's Publish job runs it on `main` on github.com. The
 musl toolchain reaches the mirror only when you run the command from a machine musl.cc answers.

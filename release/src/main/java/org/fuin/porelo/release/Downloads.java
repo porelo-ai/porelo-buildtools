@@ -1,7 +1,6 @@
 package org.fuin.porelo.release;
 
 import java.io.IOException;
-import java.io.PrintStream;
 import java.io.Reader;
 import java.io.StringReader;
 import java.nio.file.Files;
@@ -175,7 +174,7 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
         }
     }
 
-    /** Where the image script, which another change brings, is called. */
+    /** Where an image is copied into the second source. */
     interface ImageMirror {
 
         /**
@@ -751,22 +750,5 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
             }
         }
         return worst;
-    }
-
-    /**
-     * The image mirror where the image script is not yet wired: it refuses, loudly, rather than
-     * leave an image uncopied.
-     *
-     * @param err where the refusal is said
-     * @return the mirror
-     */
-    static ImageMirror notWired(PrintStream err) {
-        return image -> {
-            err.println(
-                    "::error::pinned-mirror: "
-                            + image.reference()
-                            + " cannot be copied: the image script is not wired in yet");
-            return Stop.UNANSWERED;
-        };
     }
 }
