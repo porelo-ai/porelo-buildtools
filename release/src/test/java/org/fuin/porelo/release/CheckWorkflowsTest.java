@@ -7,7 +7,6 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -82,15 +81,5 @@ class CheckWorkflowsTest {
                 .contains(directory.resolve("bad.yaml") + ": names no job")
                 .contains("1 workflow(s) GitHub would not run")
                 .doesNotContain("good.yml");
-    }
-
-    // Prevents this repository's own workflows from drifting into one GitHub would not run.
-    @Tag("documents")
-    @Test
-    void passesThisRepositorysWorkflows() {
-        assertThat(check(Path.of("../.github/workflows")))
-                .as(err.toString(StandardCharsets.UTF_8))
-                .isZero();
-        assertThat(out.toString(StandardCharsets.UTF_8)).startsWith("OK    ");
     }
 }

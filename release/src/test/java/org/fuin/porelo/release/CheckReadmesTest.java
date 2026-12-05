@@ -8,7 +8,6 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -76,19 +75,6 @@ class CheckReadmesTest {
         assertThat(stderr())
                 .contains("README.md does not link its submodule wire")
                 .doesNotContain("submodule apps");
-    }
-
-    @Test
-    @Tag("documents")
-    void everyModuleOfThisRepositoryHasAReadmeLinkingItsSubmodules() {
-        // check-readmes is this repository's own, so this test is the check.
-        assertThat(
-                        new CheckReadmes(
-                                        new PrintStream(out, true, StandardCharsets.UTF_8),
-                                        new PrintStream(err, true, StandardCharsets.UTF_8))
-                                .check(Path.of("..")))
-                .as(stderr())
-                .isEqualTo(0);
     }
 
     @Test

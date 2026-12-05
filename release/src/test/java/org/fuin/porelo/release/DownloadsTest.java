@@ -8,7 +8,6 @@ import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -638,23 +637,5 @@ class DownloadsTest {
 
         assertThat(pins.files().getFirst().target())
                 .isEqualTo("porelo-files/pinned/" + DIGEST + "/k.asc");
-    }
-
-    // Prevents this repository's own file from drifting from the form or from where its pins live.
-    @Tag("documents")
-    @Test
-    void readsThisRepositorysOwnFile() throws Stop {
-        final Path root = Path.of("..");
-
-        final Downloads downloads = Downloads.read(root);
-        final Downloads.Pins pins = downloads.resolve(root);
-
-        assertThat(downloads.hosts()).isNotEmpty();
-        assertThat(pins.files())
-                .extracting(PinnedMirror.Pin::name)
-                .contains("apache-maven-3.9.15-bin.zip", "public");
-        assertThat(pins.images())
-                .as("the machine images are the pom's, which collect adds, not this file's")
-                .isEmpty();
     }
 }

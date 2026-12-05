@@ -12,7 +12,6 @@ nav:
     - Agent adapter fetches: adapter-fetches.md
     - Publishing: publishing.md
     - Publishing in detail: publishing-details.md
-    - The stories library: stories.md
     - Decisions: decisions.md
 validation:
     links:

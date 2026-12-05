@@ -14,7 +14,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -134,12 +133,6 @@ class CheckSharedTest {
     void saysSoWhenTheFileIsMissing() {
         assertThat(check(directory.resolve("AGENTS.md"))).isEqualTo(Stop.UNANSWERED);
         assertThat(stderr()).contains("AGENTS.md");
-    }
-
-    @Test
-    @Tag("documents")
-    void thisRepositorysOwnRulesCarryTheirTrueHash() {
-        assertThat(check(Path.of("../AGENTS.md"))).as(stderr()).isEqualTo(0);
     }
 
     @Test
@@ -296,22 +289,6 @@ class CheckSharedTest {
     }
 
     @Test
-    @Tag("documents")
-    void theSharedFolderHoldsExactlyTheFilesChecked() throws IOException {
-        final Path folder = Path.of("..").resolve(CheckShared.FETCH);
-        try (java.util.stream.Stream<Path> held = Files.walk(folder)) {
-            assertThat(
-                            held.filter(Files::isRegularFile)
-                                    .map(
-                                            path ->
-                                                    folder.relativize(path)
-                                                            .toString()
-                                                            .replace('\\', '/')))
-                    .containsExactlyInAnyOrderElementsOf(CheckShared.FETCH_FILES);
-        }
-    }
-
-    @Test
     void refusesALinkInPlaceOfACopyNamedOrNotDanglingOrNot() throws IOException {
         final Path elsewhere = Files.writeString(directory.resolve("elsewhere.sh"), sharedPinned());
         final Path pinned = pinned(sharedPinned());
@@ -343,20 +320,6 @@ class CheckSharedTest {
     }
 
     @Test
-    @Tag("documents")
-    void thisRepositorysOwnPinnedShellIsTheOneTheReleaseCarries() throws IOException {
-        assertThat(sharedPinned())
-                .as("the release carries the pinned.sh porelo-buildtools' own action runs")
-                .isEqualTo(Files.readString(Path.of("..").resolve(PINNED), StandardCharsets.UTF_8));
-        assertThat(check(List.of(Path.of("../AGENTS.md")), Path.of("..")))
-                .as("this repository's rules and pinned.sh, from its root: " + stderr())
-                .isEqualTo(0);
-        assertThat(stdout())
-                .as("pinned.sh checked from the root")
-                .contains("is the shared .github/actions/porelo-fetch/pinned.sh");
-    }
-
-    @Test
     void refusesAMissingEditorconfigNamingIt() {
         final Path file = directory.resolve(".editorconfig");
 
@@ -381,12 +344,6 @@ class CheckSharedTest {
                 .contains("[*.dart]\nindent_size = 2\nmax_line_length = 120\n")
                 .contains("[*.py]\nmax_line_length = 100\n")
                 .doesNotContain("indent_style = tab");
-    }
-
-    @Test
-    @Tag("documents")
-    void thisRepositorysOwnEditorconfigIsTheSharedOne() {
-        assertThat(check(Path.of("../.editorconfig"))).as(stderr()).isEqualTo(0);
     }
 
     // A shared skill edited in one copy steers that repository's agents apart from the rest.
@@ -705,18 +662,6 @@ class CheckSharedTest {
                 .contains("host-build/SKILL.md: the frontmatter has no description");
     }
 
-    @Test
-    @Tag("documents")
-    void thisRepositorysOwnSkillsAreTheSharedOnes() {
-        assertThat(check(List.of(Path.of("../AGENTS.md")), Path.of("..")))
-                .as(stderr())
-                .isEqualTo(0);
-        assertThat(stdout())
-                .as("every shared skill the rules name, checked whole")
-                .contains("OK    Shared Skill porelo-code in")
-                .contains("OK    Shared Skill porelo-review in");
-    }
-
     /** Writes AGENTS.md with a shared block whose table names the given skills. */
     private Path rules(String... names) throws IOException {
         final StringBuilder text =
@@ -805,7 +750,7 @@ class CheckSharedTest {
         return new CheckShared(
                         new PrintStream(out, true, StandardCharsets.UTF_8),
                         new PrintStream(err, true, StandardCharsets.UTF_8))
-                .check(java.util.List.of(file), file.startsWith("..") ? Path.of("..") : directory);
+                .check(java.util.List.of(file), directory);
     }
 
     private int check(List<Path> files, Path root) {

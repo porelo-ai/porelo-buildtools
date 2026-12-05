@@ -573,19 +573,13 @@ class ThirdPartyNoticesTest {
 
     @Test
     void aJarUnderTheLgplGetsTheLesserTextAndTheGplItBuildsOn() throws Exception {
-        // porelo-stories is LGPL-3.0-or-later; a program that links it ships both texts.
-        final Path jar =
-                jar(
-                        "porelo-stories-1.jar",
-                        "org.fuin.porelo",
-                        "porelo-stories",
-                        "1",
-                        Map.of("README", "x\n"));
+        // A program that links a library under LGPL-3.0-or-later ships both texts.
+        final Path jar = jar("lesser-1.jar", "org.example", "lesser", "1", Map.of("README", "x\n"));
 
         final String text =
                 ThirdPartyNotices.notices(
                         List.of(jar),
-                        licensed("org.fuin.porelo:porelo-stories:1", "LGPL-3.0-or-later"),
+                        licensed("org.example:lesser:1", "LGPL-3.0-or-later"),
                         jdk(),
                         NONE_OWN);
 
@@ -598,57 +592,6 @@ class ThirdPartyNoticesTest {
         assertThat(text.split("GNU LESSER GENERAL PUBLIC LICENSE", -1))
                 .as("the lesser text stands once")
                 .hasSize(2);
-    }
-
-    @Test
-    void refusesAGplComponentInTheClosureOfTheLgplStoriesLibrary() throws Exception {
-        // porelo-stories is LGPL so that others may link it; a GPL jar below it would break that.
-        final Path bill =
-                Files.writeString(
-                        dir.resolve("bom.json"),
-                        """
-                        {"bomFormat": "CycloneDX", "components": [
-                          {"bom-ref": "s", "group": "org.fuin.porelo", "name": "porelo-stories", "version": "1",
-                           "licenses": [{"license": {"id": "LGPL-3.0-or-later"}}]},
-                          {"bom-ref": "m", "group": "g", "name": "middle", "version": "1",
-                           "licenses": [{"license": {"id": "MIT"}}]},
-                          {"bom-ref": "x", "group": "g", "name": "gpl", "version": "2",
-                           "licenses": [{"expression": "GPL-3.0-or-later"}]}
-                        ], "dependencies": [
-                          {"ref": "s", "dependsOn": ["m"]},
-                          {"ref": "m", "dependsOn": ["x"]}
-                        ]}
-                        """);
-
-        assertThatThrownBy(() -> ThirdPartyNotices.licenses(bill))
-                .as("a GPL jar porelo-stories reaches through another")
-                .isInstanceOf(Stop.class)
-                .hasMessageContaining("g:gpl:2")
-                .hasMessageContaining("porelo-stories");
-    }
-
-    @Test
-    void takesAGplComponentOutsideTheClosureOfTheStoriesLibrary() throws Exception {
-        final Path bill =
-                Files.writeString(
-                        dir.resolve("bom.json"),
-                        """
-                        {"bomFormat": "CycloneDX", "components": [
-                          {"bom-ref": "a", "group": "g", "name": "app", "version": "1",
-                           "licenses": [{"license": {"id": "MIT"}}]},
-                          {"bom-ref": "s", "group": "org.fuin.porelo", "name": "porelo-stories", "version": "1",
-                           "licenses": [{"license": {"id": "LGPL-3.0-or-later"}}]},
-                          {"bom-ref": "x", "group": "g", "name": "gpl", "version": "2",
-                           "licenses": [{"license": {"id": "GPL-3.0-or-later"}}]}
-                        ], "dependencies": [
-                          {"ref": "a", "dependsOn": ["s", "x"]},
-                          {"ref": "s", "dependsOn": []}
-                        ]}
-                        """);
-
-        assertThat(ThirdPartyNotices.licenses(bill))
-                .as("a GPL jar beside porelo-stories, not below it, is the executable's own affair")
-                .containsKey("g:gpl:2");
     }
 
     @Test
@@ -733,7 +676,7 @@ class ThirdPartyNoticesTest {
         expected.put(
                 "LGPL-2.1-only",
                 "5749785c8bdefafcb5d798270ed0a967036fe2ca63dcedade1627565dfef81d2");
-        // gnu.org's lgpl-3.0.txt, the same bytes as porelo-stories' own LICENSE.
+        // gnu.org's lgpl-3.0.txt.
         expected.put(
                 "LGPL-3.0", "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118");
         expected.put("MIT", "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5");

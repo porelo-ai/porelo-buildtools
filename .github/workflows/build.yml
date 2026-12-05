@@ -80,7 +80,7 @@ jobs:
             # under three minutes on GitHub's runner.
             - name: Build and unit tests
               timeout-minutes: 20
-              run: ./mvnw -B -Pnative verify -s settings.xml
+              run: ./mvnw -B verify -s settings.xml
 
             # A direct push to main never meets the pull request's check, so the push's own range is read here, by the
             # rule this commit carries. check-commits --event takes the range from the event itself: a tag checks the

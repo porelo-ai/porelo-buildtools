@@ -55,8 +55,7 @@
         <!-- What `test` leaves to the integration run at `verify`. -->
         <porelo.excludedGroups>integration</porelo.excludedGroups>
         <porelo.skipIntegration>false</porelo.skipIntegration>
-        <!-- The Java release, nothing published unless a module opts in - every module here does, the aggregator
-             does not - and the plugin and library versions come from porelo-parent. -->
+        <!-- The Java release, publishing opt-in, and plugin and library versions come from porelo-parent. -->
         <!-- Late-replaced by surefire. Declared empty so '@{argLine}' resolves when JaCoCo,
              which normally sets this property, is not active. -->
         <argLine/>
@@ -75,10 +74,10 @@
 
     <modules>
         <module>json</module>
-        <module>stories</module>
         <module>pinned-rule</module>
         <module>machines</module>
         <module>release</module>
+        <module>repo-checks</module>
     </modules>
 
     <dependencyManagement>
@@ -165,12 +164,6 @@
             <dependency>
                 <groupId>org.fuin.porelo</groupId>
                 <artifactId>porelo-json</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-
-            <dependency>
-                <groupId>org.fuin.porelo</groupId>
-                <artifactId>porelo-stories</artifactId>
                 <version>${project.version}</version>
             </dependency>
 
@@ -317,12 +310,6 @@
         <dependency>
             <groupId>org.assertj</groupId>
             <artifactId>assertj-core</artifactId>
-            <scope>test</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>com.tngtech.archunit</groupId>
-            <artifactId>archunit-junit5</artifactId>
             <scope>test</scope>
         </dependency>
 

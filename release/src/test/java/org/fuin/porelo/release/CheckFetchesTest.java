@@ -13,7 +13,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -591,18 +590,5 @@ class CheckFetchesTest {
 
         assertThat(code).isEqualTo(Stop.UNANSWERED);
         assertThat(errors()).contains("git ls-files");
-    }
-
-    // Prevents this repository's own files from holding a bare fetch.
-    @Tag("documents")
-    @Test
-    void thisRepositoryIsClean() {
-        final int code =
-                new CheckFetches(
-                                new PrintStream(out, true, StandardCharsets.UTF_8),
-                                new PrintStream(err, true, StandardCharsets.UTF_8))
-                        .check(Path.of(".."));
-
-        assertThat(code).as(errors()).isZero();
     }
 }

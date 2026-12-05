@@ -196,15 +196,6 @@ class CheckProvidersTest {
                 .contains("input.txt:1: hetzner");
     }
 
-    @Test
-    @Tag("documents")
-    void thisRepositoryNamesNoProviderOutsideItsImplementation() {
-        assertThat(checkOverGit(Path.of(".."))).as(stderr()).isZero();
-        assertThat(out.toString(StandardCharsets.UTF_8))
-                .as("what git tracks was read, not an empty list")
-                .doesNotContain(": 0 text file(s) read");
-    }
-
     private int check() {
         return check(root);
     }

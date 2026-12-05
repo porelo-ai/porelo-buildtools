@@ -33,7 +33,7 @@ and so takes the build tools without a version of its own.
 |---|---|---|
 | `porelo-machines` | [`machines/`](machines/README.md) | Rents test machines, builds the snapshots they boot from, runs the acceptance legs on them, and installs the pinned GraalVM in CI. |
 | `porelo-release` | [`release/`](release/README.md) | Decides what an agent package may publish without a person, moves named pins, and checks that every workflow step is pinned by commit. |
-| `porelo-stories` | [`stories/`](stories/README.md) | Checks story heads and issue indexes and generates stories and their index without a network connection. |
+| Not published | [`repo-checks/`](repo-checks/README.md) | Tests this repository's own workflows, settings, pins, and documents. |
 | `porelo-json` | [`json/`](json/README.md) | The JSON reader and writer `porelo-release` and `porelo-machines` share, and `porelo`'s `dist/package-check` reads. |
 | `porelo-pinned-rule` | [`pinned-rule/`](pinned-rule/README.md) | The one rule by which a pinned download or an upload is tried again. |
 
@@ -50,4 +50,4 @@ their own JSON reader, and `porelo-pinned-rule` their one rule for asking again.
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE); `porelo-stories` alone is LGPL-3.0-or-later, see [its license](stories/LICENSE).
+GPL-3.0-or-later, see [LICENSE](LICENSE).

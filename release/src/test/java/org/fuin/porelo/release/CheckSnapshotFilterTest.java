@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -174,17 +173,6 @@ class CheckSnapshotFilterTest {
                               run: ./mvnw deploy -P"$PORELO_DEPLOY_PROFILE"
                 """);
         assertThat(check()).as("held on the step: %s", err).isZero();
-    }
-
-    // The repository's own settings hold the rule they set for every other.
-    @Tag("documents")
-    @Test
-    void thisRepositoryHoldsTheShape() throws IOException {
-        assertThat(
-                        new CheckSnapshotFilter(new PrintStream(out), new PrintStream(err))
-                                .check(Path.of("..")))
-                .as("this repository: %s", err)
-                .isZero();
     }
 
     private void assertRefused(String named) throws IOException {

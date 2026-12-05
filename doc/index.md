@@ -41,4 +41,4 @@ Each part has a page of its own:
 - [What the tools read and write](commands.md): every command in full, what it reads, refuses and writes.
 - [Test machines](machines.md): requests by kind, credentials and cleanup.
 - [Pinned downloads](pinned-downloads.md), [the form of `downloads.yml`](downloads-yml.md),
-  [an agent adapter's fetches](adapter-fetches.md), [publishing](publishing.md) and [the stories library](stories.md).
+  [an agent adapter's fetches](adapter-fetches.md) and [publishing](publishing.md).

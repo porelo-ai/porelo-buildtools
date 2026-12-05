@@ -158,8 +158,9 @@
                             </arguments>
                         </configuration>
                     </execution>
-                    <!-- Every workflow step pinned, for the light check of a pull request that moves only workflows:
-                         '-pl release exec:java@check-actions' after the module is built. -->
+                    <!-- Every workflow step pinned, for the light check of a pull request that moves only workflows
+                         and for the Shared rules check: '-pl release exec:java@check-actions' after the module is
+                         built. -->
                     <execution>
                         <id>check-actions</id>
                         <goals>

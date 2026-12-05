@@ -1,0 +1,2 @@
+title: "`porelo-stories` is no longer built or published, and porelo-release third-party-notices no longer refuses a GPL-3.0 component below it; its released versions stay on Maven Central. porelo-machines drops `LocalVms`, which no caller used; `HostKey.any` stays for a local machine's callers."
+type: removed

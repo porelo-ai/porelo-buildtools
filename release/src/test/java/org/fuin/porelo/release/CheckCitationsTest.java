@@ -264,16 +264,6 @@ class CheckCitationsTest {
         assertThat(stderr()).contains("no Markdown page");
     }
 
-    @Tag("integration")
-    @Test
-    @Tag("documents")
-    void thisRepositoryCitesNoIssueThatGoesStale() {
-        // check-citations is this repository's own, so this test is the check.
-        assertThat(new CheckCitations(stream(out), stream(err)).check(Path.of("..")))
-                .as(stderr())
-                .isEqualTo(0);
-    }
-
     // Prevents a GitHub issue of the project from being cited in code, where the number says
     // nothing.
     @Test

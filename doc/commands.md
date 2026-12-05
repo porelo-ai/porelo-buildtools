@@ -539,9 +539,7 @@ Refused, each named, and nothing written:
 - one jar twice on the classpath, or a bill naming one component twice differently;
 - a classes directory instead of a jar;
 - a jar whose bill entry names no license, a license or an exception the pinned set lacks, or a license by its URL
-  alone;
-- a GPL-3.0 component that `porelo-stories` reaches in the bill's dependencies: the library is LGPL so that others may
-  link it.
+  alone.
 
 ## Release plans
 
