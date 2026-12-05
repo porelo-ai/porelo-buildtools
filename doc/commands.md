@@ -220,7 +220,7 @@ Besides the pins, `check-actions` reads each workflow's `permissions:`. A file u
   is refused, naming the file, the job, the permission and what the list allows there.
 - **`write-all` is refused everywhere.**
 
-The list is in the check (`CheckActions.WRITES`), the same for every repository:
+The list is in the check (`PermissionsRule.WRITES`), the same for every repository:
 
 | Workflow file | Job | May write | Why |
 |---|---|---|---|
@@ -228,6 +228,7 @@ The list is in the check (`CheckActions.WRITES`), the same for every repository:
 | `build.yml` | `build` | `actions` | cancels the legs of a commit that failed its unit tests |
 | `machines.yml` | `refresh` | `contents`, `pull-requests` | moves a pin on its own branch and opens the pull request |
 | `update.yml` | `update` | `contents`, `pull-requests` | the same, for an agent's pinned CLI |
+| `update.yml` | `packages` | `contents`, `pull-requests` | moves the pinned packages' versions the same way |
 | `site.yml` | `publish` | `pages`, `id-token` | publishes the documentation site |
 | `windows.yml` | `windows` | `id-token`, `attestations` | the Windows workflow's job attests the Windows packages it built |
 | `release.yml` | `publish` | `contents` | creates porelo-host's release with the runner's `gh` alone |

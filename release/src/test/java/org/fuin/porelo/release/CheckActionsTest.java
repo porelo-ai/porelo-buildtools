@@ -364,7 +364,10 @@ class CheckActionsTest {
         workflow("on: [push, pull_request_target]\n");
 
         assertThat(check(directory)).isEqualTo(Stop.REFUSED);
-        assertThat(stderr()).contains("workflows/ci.yml:1").contains("pull_request_target");
+        assertThat(stderr())
+                .contains("workflows/ci.yml:1")
+                .contains("pull_request_target")
+                .contains("can run with this repository's secrets");
     }
 
     @Test
@@ -423,7 +426,8 @@ class CheckActionsTest {
         assertThat(stderr())
                 .contains(
                         "workflows/ci.yml:1: step at line 1 checks out without"
-                                + " 'persist-credentials: false'");
+                                + " 'persist-credentials: false'")
+                .contains("never excepted here");
     }
 
     @Test
@@ -575,7 +579,8 @@ class CheckActionsTest {
         assertThat(stderr())
                 .as("job defaults must be outside the command allowlist")
                 .contains(
-                        "release.yml:4: job 'publish' writes and so may hold only runner commands; 'defaults' is not one");
+                        "release.yml:4: job 'publish' writes and so may hold only runner commands; 'defaults' is not one")
+                .contains("keep these jobs to known runner commands");
     }
 
     @Test
@@ -1559,6 +1564,115 @@ class CheckActionsTest {
 
         assertThat(check(directory)).isEqualTo(Stop.REFUSED);
         assertThat(stderr()).contains("'contents: write'").contains("allows only actions there");
+    }
+
+    @Test
+    void refusesAReadPermissionThatIsNotAMapAtTheTop() throws IOException {
+        named(
+                "build.yml",
+                "on: push\npermissions: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+                        + STEP);
+
+        assertThat(check(directory)).isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .contains(
+                        "workflows/build.yml:2: 'permissions: read' at its top is not read-all, {} or a map");
+    }
+
+    @Test
+    void refusesAReleaseWorkflowOfTwoDocuments() throws IOException {
+        named(
+                "release.yml",
+                "permissions: {}\njobs:\n  publish:\n    steps:\n      - run: gh --version\n---\non: push\n");
+
+        assertThat(check(directory)).as(stderr()).isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .contains(
+                        "workflows/release.yml:",
+                        "invalid YAML: expected exactly one YAML document");
+    }
+
+    @Test
+    void refusesAReleaseWorkflowThatIsAScalar() throws IOException {
+        named("release.yml", "just text\n");
+
+        assertThat(check(directory)).as(stderr()).isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .contains("workflows/release.yml:", "invalid YAML: expected a YAML mapping");
+    }
+
+    @Test
+    void readsDependabotWrittenWithTheYamlSpelling() throws IOException {
+        workflow("      - uses: ./.github/actions/pinned-jdk\n");
+        Files.delete(directory.resolve("dependabot.yml"));
+        Files.writeString(
+                directory.resolve("dependabot.yaml"),
+                "updates:\n  - package-ecosystem: github-actions\n    directories: [\"/\"]\n"
+                        + "    cooldown:\n      default-days: 3\n    groups:\n      actions:\n        patterns: [\"*\"]\n");
+
+        assertThat(check(directory)).as(stderr()).isEqualTo(0);
+    }
+
+    @Test
+    void refusesAForkTriggerInAFileOutsideTheWorkflowsFolder() throws IOException {
+        workflow("");
+        Files.createDirectories(directory.resolve("actions/x"));
+        Files.writeString(
+                directory.resolve("actions/x/action.yml"), "on: pull_request_target\nruns: {}\n");
+
+        assertThat(check(directory)).isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .contains(
+                        "actions/x/action.yml:1: 'pull_request_target' runs a fork's pull request with this repository's secrets");
+    }
+
+    @Test
+    void refusesARunAfterAnotherThatTakesTheBranchTheRepositoryOrThePullRequests()
+            throws IOException {
+        workflow(
+                "on:\n  workflow_run:\n    workflows: [a]\nenv:\n"
+                        + "  B: ${{ github.event.workflow_run.head_branch }}\n"
+                        + "  R: ${{ github.event.workflow_run.head_repository.full_name }}\n"
+                        + "  P: ${{ github.event.workflow_run.pull_requests[0].number }}\n");
+
+        assertThat(check(directory)).isEqualTo(Stop.REFUSED);
+        final String refusal =
+                " a 'workflow_run' that takes the triggering pull request's code runs a fork's code"
+                        + " with this repository's secrets";
+        assertThat(stderr())
+                .contains("workflows/ci.yml:5:" + refusal)
+                .contains("workflows/ci.yml:6:" + refusal)
+                .contains("workflows/ci.yml:7:" + refusal);
+    }
+
+    @Test
+    void namesTheDigestWhenAContainerImageIsPinnedByATag() throws IOException {
+        workflow("      - uses: docker://alpine:3.20\n");
+
+        assertThat(check(directory)).isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .contains(
+                        "workflows/ci.yml:1: docker://alpine:3.20 names an image by a tag; pin it to its sha256 digest");
+    }
+
+    @Test
+    void readsTheTriggersUnderTheKeyTrueWhereYamlOneOneTurnsOnIntoIt() throws IOException {
+        named(
+                "build.yml",
+                "true:\n  push:\n  pull_request:\npermissions: {}\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+                        + STEP);
+
+        assertThat(check(directory)).isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).contains("workflows/build.yml: builds a branch's commit");
+    }
+
+    @Test
+    void aFileThatIsNotUtf8IsNoAnswer() throws IOException {
+        workflow("");
+        Files.write(directory.resolve("workflows/ci.yml"), new byte[] {(byte) 0xC3, 0x28, '\n'});
+
+        assertThat(check(directory)).isEqualTo(Stop.UNANSWERED);
+        assertThat(stderr()).contains("could not read the workflows under");
     }
 
     private int triggered(String on) throws IOException {
