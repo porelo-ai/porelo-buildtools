@@ -65,7 +65,7 @@ never as a file in CI, and the pool file holds nothing secret.
 
 ## A snapshot is built only from new inputs
 
-What a system's image is made from is one hash, `Snapshots.inputs(os)`: 16 hex digits of a SHA-256 over the recipe
+What a system's image is made from is one hash, `SnapshotRecipe.inputs(os)`: 16 hex digits of a SHA-256 over the recipe
 with every pin filled in, the toolchain's installer and the code that runs them. Each snapshot carries it as its label
 `inputs`. On a push, `porelo-machines snapshot --unless-current` asks before anything is rented whether the newest
 snapshot of the system carries the same hash, and if so says so and builds none; a dispatch always builds. A diff of

@@ -25,7 +25,7 @@ final class StallWatch implements AutoCloseable {
      * @param limits the limits
      * @param started when the attempt started, by {@link System#nanoTime()}
      */
-    StallWatch(InputStream body, PinnedJdk.Limits limits, long started) {
+    StallWatch(InputStream body, PinnedDownload.Limits limits, long started) {
         thread = Thread.ofVirtual().start(() -> watch(body, limits, started));
     }
 
@@ -63,7 +63,7 @@ final class StallWatch implements AutoCloseable {
         }
     }
 
-    private void watch(InputStream body, PinnedJdk.Limits limits, long started) {
+    private void watch(InputStream body, PinnedDownload.Limits limits, long started) {
         final Duration tick = limits.stall().dividedBy(60);
         // Averaged over some ticks, as curl averages over seconds, so one burst is no transfer.
         final long[] counts = new long[6];

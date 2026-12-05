@@ -549,7 +549,7 @@ class MainTest {
 
         assertThat(ran)
                 .as("the installer this build carries, run once")
-                .containsExactly(Snapshots.muslInstaller());
+                .containsExactly(SnapshotRecipe.muslInstaller());
         assertThat(code).as("the installer's own exit code").isEqualTo(3);
     }
 
@@ -616,8 +616,8 @@ class MainTest {
         assertThat(printed)
                 .as("two lines a step appends to GITHUB_OUTPUT as they are")
                 .containsExactly(
-                        "MUSL_SHA256=" + pin(Snapshots.muslInstaller(), "MUSL_SHA256"),
-                        "ZLIB_SHA256=" + pin(Snapshots.muslInstaller(), "ZLIB_SHA256"));
+                        "MUSL_SHA256=" + pin(SnapshotRecipe.muslInstaller(), "MUSL_SHA256"),
+                        "ZLIB_SHA256=" + pin(SnapshotRecipe.muslInstaller(), "ZLIB_SHA256"));
         assertThat(printed)
                 .as("each a full sha256")
                 .allSatisfy(line -> assertThat(line).matches("[A-Z]+_SHA256=[0-9a-f]{64}"));
@@ -625,7 +625,8 @@ class MainTest {
 
     @Test
     void refusesAMuslInstallerThatLacksAPin() {
-        final String installer = Snapshots.muslInstaller().replaceAll("(?m)^ZLIB_SHA256=.*$", "");
+        final String installer =
+                SnapshotRecipe.muslInstaller().replaceAll("(?m)^ZLIB_SHA256=.*$", "");
 
         assertThatThrownBy(() -> Main.muslPins(installer))
                 .as("a cache keyed by one digest alone would miss a moved zlib")
@@ -636,7 +637,7 @@ class MainTest {
     @Test
     void refusesAMuslInstallerThatPinsTwice() {
         final String installer =
-                Snapshots.muslInstaller() + "\nMUSL_SHA256=" + "0".repeat(64) + "\n";
+                SnapshotRecipe.muslInstaller() + "\nMUSL_SHA256=" + "0".repeat(64) + "\n";
 
         assertThatThrownBy(() -> Main.muslPins(installer))
                 .as("which of the two the installer checks against is not the key's to guess")

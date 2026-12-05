@@ -72,7 +72,7 @@ class AgentLegTest {
                     .as(os + ": there before the first package call")
                     .isLessThan(script.indexOf(". /usr/local/lib/porelo-fetch/pinned.sh"));
             assertThat(
-                            script.replace(Snapshots.fetchTools(), "")
+                            script.replace(SnapshotRecipe.fetchTools(), "")
                                     .lines()
                                     .filter(
                                             line ->

@@ -1335,10 +1335,10 @@ class HetznerTest {
                                             + "\"labels\":{\"porelo\":\"ci\",\"os\":\"ubuntu\",\"inputs\":\"0123456789abcdef\"}}],"
                                             + "\"meta\":{\"pagination\":{\"next_page\":null}}}")) {
                 final Hetzner hetzner = Hetzner.against(stub.base(), "run-1");
-                assertThat(Snapshots.current(hetzner, "ubuntu", "0123456789abcdef"))
+                assertThat(SnapshotRecipe.current(hetzner, "ubuntu", "0123456789abcdef"))
                         .as("the same inputs")
                         .isTrue();
-                assertThat(Snapshots.current(hetzner, "ubuntu", "fedcba9876543210"))
+                assertThat(SnapshotRecipe.current(hetzner, "ubuntu", "fedcba9876543210"))
                         .as("other inputs")
                         .isFalse();
             }
@@ -1362,10 +1362,10 @@ class HetznerTest {
                                     "/images?type=snapshot&label_selector=porelo=ci&page=1&per_page=50",
                                     "{\"images\":[],\"meta\":{\"pagination\":{\"next_page\":null}}}")) {
                 final Hetzner hetzner = Hetzner.against(stub.base(), "run-1");
-                assertThat(Snapshots.current(hetzner, "ubuntu", "0123456789abcdef"))
+                assertThat(SnapshotRecipe.current(hetzner, "ubuntu", "0123456789abcdef"))
                         .as("an image from before")
                         .isFalse();
-                assertThat(Snapshots.current(hetzner, "fedora", "0123456789abcdef"))
+                assertThat(SnapshotRecipe.current(hetzner, "fedora", "0123456789abcdef"))
                         .as("no image")
                         .isFalse();
             }

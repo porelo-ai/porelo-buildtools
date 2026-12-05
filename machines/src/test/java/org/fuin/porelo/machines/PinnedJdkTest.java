@@ -3,14 +3,9 @@ package org.fuin.porelo.machines;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,10 +41,12 @@ class PinnedJdkTest {
     @Tag("integration")
     @Test
     void installsThePinnedWindowsZipOfTheSameReleaseOnWindows() throws IOException {
-        final byte[] zip = zip("graalvm-community/bin/java.exe", "graalvm-community/lib/modules");
+        final byte[] zip =
+                ArchiveUnpackerTest.zip(
+                        "graalvm-community/bin/java.exe", "graalvm-community/lib/modules");
         final java.util.List<URI> asked = new java.util.ArrayList<>();
         final byte[] full =
-                zip(
+                ArchiveUnpackerTest.zip(
                         "graalvm-community/bin/java.exe",
                         "graalvm-community/bin/native-image.cmd",
                         "graalvm-community/lib/modules");
@@ -79,33 +76,10 @@ class PinnedJdkTest {
 
     @Tag("integration")
     @Test
-    void aWindowsZipWhoseDigestDiffersInstallsNothing() throws IOException {
-        final byte[] full =
-                zip("graalvm-community/bin/java.exe", "graalvm-community/bin/native-image.cmd");
-
-        assertThatThrownBy(
-                        () ->
-                                PinnedJdk.install(
-                                        windows("0".repeat(64), sha256(full)),
-                                        PinnedJdk.Platform.WINDOWS_X64,
-                                        dir.resolve("jdk"),
-                                        (address, into) -> into.write(full),
-                                        null,
-                                        time -> {},
-                                        line -> {}))
-                .as("the Linux digest does not pass the Windows zip")
-                .isInstanceOf(IOException.class)
-                .hasMessageContaining("not the pinned " + "0".repeat(64));
-        try (var left = Files.list(dir.resolve("jdk"))) {
-            assertThat(left).as("nothing unpacked").isEmpty();
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void aZipEntryThatLeavesTheJdksDirectoryIsRefused() throws IOException {
+    void installRefusesAZipWhoseMatchingDigestHoldsAnEntryThatLeavesTheDirectory()
+            throws IOException {
         final byte[] evil =
-                zip(
+                ArchiveUnpackerTest.zip(
                         "graalvm-community/bin/java.exe",
                         "graalvm-community/../../outside",
                         "graalvm-community/bin/native-image.cmd");
@@ -131,53 +105,24 @@ class PinnedJdkTest {
 
     @Tag("integration")
     @Test
-    void aZipEntryNamingADriveIsRefusedOnEverySystem() throws IOException {
-        // On Windows 'C:/x' is another drive; on Linux it would pass as a name.
-        final byte[] drive =
-                zip(
-                        "graalvm-community/bin/java.exe",
-                        "graalvm-community/C:/outside",
-                        "graalvm-community/bin/native-image.cmd");
+    void aWindowsZipWhoseDigestDiffersInstallsNothing() throws IOException {
+        final byte[] full =
+                ArchiveUnpackerTest.zip(
+                        "graalvm-community/bin/java.exe", "graalvm-community/bin/native-image.cmd");
 
         assertThatThrownBy(
                         () ->
                                 PinnedJdk.install(
-                                        windows(sha256(drive), sha256(drive)),
+                                        windows("0".repeat(64), sha256(full)),
                                         PinnedJdk.Platform.WINDOWS_X64,
                                         dir.resolve("jdk"),
-                                        (address, into) -> into.write(drive),
+                                        (address, into) -> into.write(full),
                                         null,
                                         time -> {},
                                         line -> {}))
+                .as("the Linux digest does not pass the Windows zip")
                 .isInstanceOf(IOException.class)
-                .hasMessageContaining("which no system reads alike");
-        try (var left = Files.list(dir.resolve("jdk"))) {
-            assertThat(left).as("nothing unpacked").isEmpty();
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void aZipNamingOneFileTwiceIsRefusedBeforeAnythingIsWritten() throws IOException {
-        // The second would fail half way and leave a JDK of two minds behind.
-        final byte[] twice =
-                zip(
-                        "graalvm-community/bin/java.exe",
-                        "graalvm-community/bin/native-image.cmd",
-                        "other/bin/java.exe");
-
-        assertThatThrownBy(
-                        () ->
-                                PinnedJdk.install(
-                                        windows(sha256(twice), sha256(twice)),
-                                        PinnedJdk.Platform.WINDOWS_X64,
-                                        dir.resolve("jdk"),
-                                        (address, into) -> into.write(twice),
-                                        null,
-                                        time -> {},
-                                        line -> {}))
-                .isInstanceOf(IOException.class)
-                .hasMessageContaining("twice; nothing was unpacked");
+                .hasMessageContaining("not the pinned " + "0".repeat(64));
         try (var left = Files.list(dir.resolve("jdk"))) {
             assertThat(left).as("nothing unpacked").isEmpty();
         }
@@ -208,13 +153,13 @@ class PinnedJdkTest {
         assertThat(code).isZero();
         assertThat(printed.toString(StandardCharsets.UTF_8).strip())
                 .as("a cache key on Windows names the zip, not the Linux archive")
-                .isEqualTo(Snapshots.Contents.pinned().graalvmWindowsSha256())
-                .isNotEqualTo(Snapshots.Contents.pinned().graalvmSha256());
+                .isEqualTo(SnapshotRecipe.Contents.pinned().graalvmWindowsSha256())
+                .isNotEqualTo(SnapshotRecipe.Contents.pinned().graalvmSha256());
     }
 
     @Test
     void aWindowsZipWithoutNativeImageIsNoJdk() throws IOException {
-        final byte[] zip = zip("graalvm-community/bin/java.exe");
+        final byte[] zip = ArchiveUnpackerTest.zip("graalvm-community/bin/java.exe");
 
         assertThatThrownBy(
                         () ->
@@ -383,7 +328,7 @@ class PinnedJdkTest {
                             if (attempts.incrementAndGet() < 3) {
                                 // What broke off midway must not stay in the file or the digest.
                                 into.write(archive, 0, 10);
-                                throw new PinnedJdk.Unavailable("HTTP 504");
+                                throw new PinnedDownload.Unavailable("HTTP 504");
                             }
                             into.write(archive);
                         },
@@ -408,12 +353,12 @@ class PinnedJdkTest {
                                         dir.resolve("jdk"),
                                         (address, into) -> {
                                             attempts.incrementAndGet();
-                                            throw new PinnedJdk.Unavailable("HTTP 504");
+                                            throw new PinnedDownload.Unavailable("HTTP 504");
                                         },
                                         null,
                                         time -> {},
                                         message -> {}))
-                .isInstanceOf(PinnedJdk.Unavailable.class)
+                .isInstanceOf(PinnedDownload.Unavailable.class)
                 .hasMessageContaining("HTTP 504");
         assertThat(attempts).hasValue(8);
         assertThat(dir.resolve("jdk/bin")).doesNotExist();
@@ -451,12 +396,12 @@ class PinnedJdkTest {
                                         (address, into) -> {
                                             started.add(clock[0]);
                                             clock[0] = clock[0].plus(Duration.ofMinutes(2));
-                                            throw new PinnedJdk.Unavailable("HTTP 504");
+                                            throw new PinnedDownload.Unavailable("HTTP 504");
                                         },
                                         null,
                                         pause,
                                         message -> {}))
-                .isInstanceOf(PinnedJdk.Unavailable.class)
+                .isInstanceOf(PinnedDownload.Unavailable.class)
                 .hasMessageContaining("HTTP 504")
                 .hasMessageContaining("given up after 6 of at most 8 attempts in 1020 s");
 
@@ -521,12 +466,12 @@ class PinnedJdkTest {
                                             if (attempts.incrementAndGet() == 1) {
                                                 clock[0] = clock[0].plus(Duration.ofSeconds(890));
                                             }
-                                            throw new PinnedJdk.Unavailable("HTTP 504");
+                                            throw new PinnedDownload.Unavailable("HTTP 504");
                                         },
                                         null,
                                         pause,
                                         message -> {}))
-                .isInstanceOf(PinnedJdk.Unavailable.class);
+                .isInstanceOf(PinnedDownload.Unavailable.class);
 
         assertThat(waited)
                 .as("the pause cut to what is left")
@@ -544,12 +489,12 @@ class PinnedJdkTest {
                                         contents("0".repeat(64)),
                                         dir.resolve("jdk"),
                                         (address, into) -> {
-                                            throw new PinnedJdk.Unavailable("HTTP 504");
+                                            throw new PinnedDownload.Unavailable("HTTP 504");
                                         },
                                         null,
                                         waited::add,
                                         message -> {}))
-                .isInstanceOf(PinnedJdk.Unavailable.class);
+                .isInstanceOf(PinnedDownload.Unavailable.class);
 
         // The one rule of every pinned download: GitHub's 504s on 2026-11-08 lasted over ten
         // minutes.
@@ -596,7 +541,7 @@ class PinnedJdkTest {
                         (address, into) -> {
                             started.add(clock.now);
                             clock.now = clock.now.plus(Duration.ofMinutes(2));
-                            throw new PinnedJdk.Unavailable(address + " answered HTTP 503");
+                            throw new PinnedDownload.Unavailable(address + " answered HTTP 503");
                         },
                         new PinnedJdk.Mirror(
                                 MIRROR,
@@ -835,13 +780,14 @@ class PinnedJdkTest {
 
         assertThat(code).isZero();
         assertThat(printed.toString(StandardCharsets.UTF_8))
-                .isEqualTo(Snapshots.Contents.pinned().graalvmSha256() + "\n");
+                .isEqualTo(SnapshotRecipe.Contents.pinned().graalvmSha256() + "\n");
     }
 
     @Test
     void consultsTheCacheItIsGiven() throws IOException {
         final Path cache = Files.createDirectories(dir.resolve("cache"));
-        final Path cached = cache.resolve(Snapshots.Contents.pinned().graalvmSha256() + ".tar.gz");
+        final Path cached =
+                cache.resolve(SnapshotRecipe.Contents.pinned().graalvmSha256() + ".tar.gz");
         Files.writeString(cached, "not the pinned archive");
         final AtomicInteger attempts = new AtomicInteger();
 
@@ -946,60 +892,6 @@ class PinnedJdkTest {
 
     @Tag("integration")
     @Test
-    void takesA5xxAsUnavailableAlsoBehindARedirect() throws IOException {
-        final HttpServer server = server();
-        server.createContext(
-                "/redirect",
-                exchange -> {
-                    exchange.getResponseHeaders().add("Location", "/gateway");
-                    exchange.sendResponseHeaders(302, -1);
-                    exchange.close();
-                });
-        server.createContext("/gateway", exchange -> answer(exchange, 504));
-        server.start();
-        try {
-            assertThatThrownBy(() -> fetch(server, "/redirect", new ByteArrayOutputStream()))
-                    .isInstanceOf(PinnedJdk.Unavailable.class)
-                    .hasMessageContaining("HTTP 504");
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void takesA404AsRefused() throws IOException {
-        final HttpServer server = server();
-        server.createContext("/gone", exchange -> answer(exchange, 404));
-        server.start();
-        try {
-            assertThatThrownBy(() -> fetch(server, "/gone", new ByteArrayOutputStream()))
-                    .isInstanceOf(IOException.class)
-                    .isNotInstanceOf(PinnedJdk.Unavailable.class)
-                    .hasMessageContaining("HTTP 404");
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void takesAnAnswerBeyondThe5xxAsRefused() throws IOException {
-        final HttpServer server = server();
-        server.createContext("/odd", exchange -> answer(exchange, 600));
-        server.start();
-        try {
-            assertThatThrownBy(() -> fetch(server, "/odd", new ByteArrayOutputStream()))
-                    .isInstanceOf(IOException.class)
-                    .isNotInstanceOf(PinnedJdk.Unavailable.class)
-                    .hasMessageContaining("HTTP 600");
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
     void startsEachAttemptWithAnEmptyFile() throws IOException {
         final byte[] archive = archive("java", "native-image");
         final AtomicInteger attempts = new AtomicInteger();
@@ -1010,7 +902,7 @@ class PinnedJdkTest {
                 (address, into) -> {
                     if (attempts.incrementAndGet() == 1) {
                         into.write(archive);
-                        throw new PinnedJdk.Unavailable("broke off");
+                        throw new PinnedDownload.Unavailable("broke off");
                     }
                     // Longer than what follows, this attempt's rest would stay behind its end.
                     try (var files = Files.list(dir)) {
@@ -1033,541 +925,6 @@ class PinnedJdkTest {
         assertThat(attempts).hasValue(2);
     }
 
-    @Tag("integration")
-    @Test
-    void takesARefusedConnectionAsUnavailable() throws IOException {
-        final int port;
-        try (ServerSocket free = new ServerSocket(0)) {
-            port = free.getLocalPort();
-        }
-
-        assertThatThrownBy(
-                        () ->
-                                PinnedJdk.fetch(
-                                        HttpClient.newHttpClient(),
-                                        URI.create("http://127.0.0.1:" + port + "/"),
-                                        new ByteArrayOutputStream()))
-                .isInstanceOf(PinnedJdk.Unavailable.class);
-    }
-
-    private static final PinnedJdk.Limits SHORT =
-            new PinnedJdk.Limits(Duration.ofSeconds(20), 1024, Duration.ofSeconds(1));
-
-    // Prevents a host that accepts and never answers, or stops in the middle, from holding an
-    // attempt until the job's timeout.
-    @Tag("integration")
-    @Test
-    void endsATransferThatStalls() throws IOException {
-        final HttpServer server = server();
-        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
-        server.createContext("/never", exchange -> await(done));
-        server.createContext(
-                "/half",
-                exchange -> {
-                    exchange.sendResponseHeaders(200, 100_000);
-                    exchange.getResponseBody().write(new byte[4096]);
-                    exchange.getResponseBody().flush();
-                    await(done);
-                });
-        server.start();
-        try {
-            for (final String path : List.of("/never", "/half")) {
-                final long start = System.nanoTime();
-                assertThatThrownBy(() -> limited(server, path, SHORT))
-                        .as(path)
-                        .isInstanceOf(PinnedJdk.Unavailable.class);
-                assertThat(Duration.ofNanos(System.nanoTime() - start))
-                        .as(path)
-                        .isLessThan(Duration.ofSeconds(10));
-            }
-        } finally {
-            done.countDown();
-            server.stop(0);
-        }
-    }
-
-    // Prevents a host that trickles just fast enough from holding an attempt past its end.
-    @Tag("integration")
-    @Test
-    void endsATransferThatTakesLongerThanAnAttempt() throws IOException {
-        final HttpServer server = server();
-        server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
-        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        server.createContext(
-                "/trickle",
-                exchange -> {
-                    exchange.sendResponseHeaders(200, 0);
-                    try {
-                        while (!done.await(20, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                            exchange.getResponseBody().write(new byte[1024]);
-                            exchange.getResponseBody().flush();
-                        }
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                    }
-                });
-        server.start();
-        try {
-            assertThatThrownBy(
-                            () ->
-                                    limited(
-                                            server,
-                                            "/trickle",
-                                            new PinnedJdk.Limits(
-                                                    Duration.ofSeconds(3),
-                                                    1024,
-                                                    Duration.ofSeconds(1))))
-                    .isInstanceOf(PinnedJdk.Unavailable.class)
-                    .hasMessageContaining("took longer than 3 s");
-        } finally {
-            done.countDown();
-            server.stop(0);
-        }
-    }
-
-    private static void limited(HttpServer server, String path, PinnedJdk.Limits limits)
-            throws IOException {
-        PinnedJdk.fetch(
-                PinnedJdk.client(),
-                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + path),
-                null,
-                new ByteArrayOutputStream(),
-                limits);
-    }
-
-    private static void await(java.util.concurrent.CountDownLatch done) {
-        try {
-            done.await();
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void takesABodyThatBreaksOffAsUnavailable() throws IOException {
-        final HttpServer server = server();
-        server.createContext(
-                "/short",
-                exchange -> {
-                    exchange.sendResponseHeaders(200, 1000);
-                    exchange.getResponseBody().write(new byte[10]);
-                    exchange.getResponseBody().flush();
-                    exchange.close();
-                });
-        server.start();
-        try {
-            assertThatThrownBy(() -> fetch(server, "/short", new ByteArrayOutputStream()))
-                    .isInstanceOf(PinnedJdk.Unavailable.class);
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void takesAWriteThatFailsAsNothingToTryAgain() throws IOException {
-        final HttpServer server = server();
-        server.createContext(
-                "/whole",
-                exchange -> {
-                    exchange.sendResponseHeaders(200, 10);
-                    exchange.getResponseBody().write(new byte[10]);
-                    exchange.close();
-                });
-        server.start();
-        try {
-            assertThatThrownBy(
-                            () ->
-                                    fetch(
-                                            server,
-                                            "/whole",
-                                            new OutputStream() {
-                                                @Override
-                                                public void write(int value) throws IOException {
-                                                    throw new IOException("disk full");
-                                                }
-                                            }))
-                    .isInstanceOf(IOException.class)
-                    .isNotInstanceOf(PinnedJdk.Unavailable.class)
-                    .hasMessageContaining("disk full");
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void writesWhatTheServerAnswers() throws IOException {
-        final HttpServer server = server();
-        server.createContext(
-                "/whole",
-                exchange -> {
-                    exchange.sendResponseHeaders(200, 3);
-                    exchange.getResponseBody().write(new byte[] {1, 2, 3});
-                    exchange.close();
-                });
-        server.start();
-        try {
-            final ByteArrayOutputStream into = new ByteArrayOutputStream();
-            fetch(server, "/whole", into);
-            assertThat(into.toByteArray()).containsExactly(1, 2, 3);
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void sendsTheTokenToItsOriginAndNeverAlongARedirect() throws IOException {
-        final HttpServer github = server();
-        final HttpServer elsewhere = server();
-        final List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
-        github.createContext(
-                "/asked",
-                exchange -> {
-                    seen.add("asked " + authorization(exchange));
-                    redirect(exchange, "/again");
-                });
-        github.createContext(
-                "/again",
-                exchange -> {
-                    seen.add("again " + authorization(exchange));
-                    redirect(exchange, origin(elsewhere) + "/signed");
-                });
-        elsewhere.createContext(
-                "/signed",
-                exchange -> {
-                    seen.add("signed " + authorization(exchange));
-                    final byte[] body = "archive".getBytes(StandardCharsets.UTF_8);
-                    exchange.sendResponseHeaders(200, body.length);
-                    exchange.getResponseBody().write(body);
-                    exchange.close();
-                });
-        github.start();
-        elsewhere.start();
-        try {
-            final ByteArrayOutputStream into = new ByteArrayOutputStream();
-            PinnedJdk.fetch(
-                    noRedirects(),
-                    URI.create(origin(github) + "/asked"),
-                    new PinnedJdk.Credential(URI.create(origin(github)), TOKEN),
-                    into);
-
-            assertThat(into.toString(StandardCharsets.UTF_8))
-                    .as("the archive")
-                    .isEqualTo("archive");
-            assertThat(seen)
-                    .as(
-                            "the token with the address asked for; not along a redirect, not even back to its own origin")
-                    .containsExactly("asked Bearer " + TOKEN, "again none", "signed none");
-        } finally {
-            github.stop(0);
-            elsewhere.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void sendsTheTokenNowhereButItsOrigin() throws IOException {
-        final HttpServer github = server();
-        final HttpServer elsewhere = server();
-        final List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
-        elsewhere.createContext(
-                "/archive",
-                exchange -> {
-                    seen.add(authorization(exchange));
-                    answer(exchange, 200);
-                });
-        elsewhere.start();
-        try {
-            PinnedJdk.fetch(
-                    noRedirects(),
-                    URI.create(origin(elsewhere) + "/archive"),
-                    new PinnedJdk.Credential(URI.create(origin(github)), TOKEN),
-                    new ByteArrayOutputStream());
-
-            assertThat(seen).as("another port is another origin").containsExactly("none");
-        } finally {
-            elsewhere.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void takesA401OrA403AsRefusedNotUnavailable() throws IOException {
-        for (final int status : new int[] {401, 403}) {
-            final HttpServer server = server();
-            server.createContext("/refused", exchange -> answer(exchange, status));
-            server.start();
-            try {
-                assertThatThrownBy(
-                                () ->
-                                        PinnedJdk.fetch(
-                                                noRedirects(),
-                                                URI.create(origin(server) + "/refused"),
-                                                new PinnedJdk.Credential(
-                                                        URI.create(origin(server)), TOKEN),
-                                                new ByteArrayOutputStream()))
-                        .as("HTTP " + status + " is not asked again")
-                        .isInstanceOf(IOException.class)
-                        .isNotInstanceOf(PinnedJdk.Unavailable.class)
-                        .hasMessageContaining("HTTP " + status)
-                        .hasMessageNotContaining(TOKEN);
-            } finally {
-                server.stop(0);
-            }
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void followsNoEndlessRedirects() throws IOException {
-        final HttpServer server = server();
-        server.createContext("/loop", exchange -> redirect(exchange, "/loop"));
-        server.start();
-        try {
-            assertThatThrownBy(
-                            () ->
-                                    PinnedJdk.fetch(
-                                            noRedirects(),
-                                            URI.create(origin(server) + "/loop"),
-                                            null,
-                                            new ByteArrayOutputStream()))
-                    .hasMessageContaining("redirected more than 10 times");
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Test
-    void takesTheJobsTokenOnlyOnGithubAndOnlyOfATokensForm() {
-        final Map<String, String> github =
-                Map.of("GITHUB_SERVER_URL", "https://github.com", PinnedJdk.TOKEN_VARIABLE, TOKEN);
-
-        assertThat(PinnedJdk.githubToken(github))
-                .as("on github.com")
-                .isEqualTo(new PinnedJdk.Credential(URI.create("https://github.com"), TOKEN));
-        assertThat(
-                        PinnedJdk.githubToken(
-                                Map.of(
-                                        "GITHUB_SERVER_URL",
-                                        "http://127.0.0.1:3000",
-                                        PinnedJdk.TOKEN_VARIABLE,
-                                        TOKEN)))
-                .as("a host's forge: its token is not GitHub's")
-                .isNull();
-        assertThat(PinnedJdk.githubToken(Map.of(PinnedJdk.TOKEN_VARIABLE, TOKEN)))
-                .as("no server named")
-                .isNull();
-        assertThat(
-                        PinnedJdk.githubToken(
-                                Map.of(
-                                        "GITHUB_SERVER_URL",
-                                        "https://github.com/",
-                                        PinnedJdk.TOKEN_VARIABLE,
-                                        TOKEN)))
-                .as("exactly https://github.com")
-                .isNull();
-        assertThat(
-                        PinnedJdk.githubToken(
-                                Map.of(
-                                        "GITHUB_SERVER_URL",
-                                        "https://github.com",
-                                        PinnedJdk.TOKEN_VARIABLE,
-                                        "abc\r\nX-Injected: 1")))
-                .as("not of a token's form")
-                .isNull();
-        assertThat(PinnedJdk.githubToken(Map.of("GITHUB_SERVER_URL", "https://github.com")))
-                .as("no token given")
-                .isNull();
-        assertThat(String.valueOf(PinnedJdk.githubToken(github)))
-                .as("never told")
-                .doesNotContain(TOKEN);
-    }
-
-    @Test
-    void sendsTheTokenToGithubComAloneByItsWholeOrigin() {
-        assertThat(
-                        new PinnedJdk.Credential(URI.create("https://github.com"), TOKEN)
-                                .isFor(
-                                        URI.create(
-                                                "https://github.com/graalvm/releases/download/x.tar.gz")))
-                .as("github.com's release download")
-                .isTrue();
-        assertThat(
-                        new PinnedJdk.Credential(URI.create("https://github.com"), TOKEN)
-                                .isFor(URI.create("https://github.com.evil.example/x.tar.gz")))
-                .as("a host that only begins like it")
-                .isFalse();
-        assertThat(
-                        new PinnedJdk.Credential(URI.create("https://github.com"), TOKEN)
-                                .isFor(URI.create("http://github.com/x.tar.gz")))
-                .as("not over http")
-                .isFalse();
-        assertThat(
-                        new PinnedJdk.Credential(URI.create("https://github.com"), TOKEN)
-                                .isFor(URI.create("https://api.github.com/x")))
-                .as("not another host of GitHub's")
-                .isFalse();
-    }
-
-    @Tag("integration")
-    @Test
-    void namesWhereARedirectLedByItsHostAloneNeverItsSignature() throws IOException {
-        final HttpServer github = server();
-        final HttpServer signed = server();
-        github.createContext(
-                "/asked",
-                exchange -> redirect(exchange, origin(signed) + "/object?X-Amz-Signature=s3cret"));
-        signed.createContext("/object", exchange -> answer(exchange, 504));
-        github.start();
-        signed.start();
-        try {
-            assertThatThrownBy(
-                            () ->
-                                    PinnedJdk.fetch(
-                                            noRedirects(),
-                                            URI.create(origin(github) + "/asked"),
-                                            null,
-                                            new ByteArrayOutputStream()))
-                    .isInstanceOf(PinnedJdk.Unavailable.class)
-                    .hasMessageContaining(
-                            origin(github) + "/asked (redirected to " + origin(signed) + ")")
-                    .hasMessageNotContaining("s3cret");
-        } finally {
-            github.stop(0);
-            signed.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void followsTenRedirectsAndNoMore() throws IOException {
-        final HttpServer server = server();
-        server.createContext(
-                "/r",
-                exchange -> {
-                    final int left = Integer.parseInt(exchange.getRequestURI().getQuery());
-                    if (left == 0) {
-                        answer(exchange, 200);
-                    } else {
-                        redirect(exchange, "/r?" + (left - 1));
-                    }
-                });
-        server.start();
-        try {
-            PinnedJdk.fetch(
-                    noRedirects(),
-                    URI.create(origin(server) + "/r?10"),
-                    null,
-                    new ByteArrayOutputStream());
-            assertThatThrownBy(
-                            () ->
-                                    PinnedJdk.fetch(
-                                            noRedirects(),
-                                            URI.create(origin(server) + "/r?11"),
-                                            null,
-                                            new ByteArrayOutputStream()))
-                    .hasMessageContaining("redirected more than 10 times");
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Tag("integration")
-    @Test
-    void followsARedirectOnlyToAnAddressOverHttpsOnceOnHttps() throws IOException {
-        final URI https = URI.create("https://github.com/x");
-
-        assertThat(PinnedJdk.redirected(https, "HTTPS://objects.example/y", "x"))
-                .as("a scheme in capitals is the same")
-                .hasHost("objects.example");
-        assertThat(PinnedJdk.redirected(https, "/y", "x"))
-                .as("relative")
-                .hasToString("https://github.com/y");
-        assertThatThrownBy(() -> PinnedJdk.redirected(https, "http://objects.example/y", "x"))
-                .as("from https to http")
-                .hasMessageContaining("not https");
-        assertThatThrownBy(() -> PinnedJdk.redirected(https, "ftp://objects.example/y", "x"))
-                .hasMessageContaining("not https");
-        assertThatThrownBy(() -> PinnedJdk.redirected(https, "https://a b/ y", "x"))
-                .as("no address")
-                .isInstanceOf(IOException.class)
-                .hasMessageContaining("redirected to an address that is none");
-        assertThatThrownBy(() -> PinnedJdk.redirected(https, "https:///path", "x"))
-                .as("no host")
-                .isInstanceOf(IOException.class);
-    }
-
-    @Test
-    void theDownloadsClientFollowsNoRedirectItself() {
-        assertThat(PinnedJdk.client().followRedirects())
-                .as("a client that follows would take the token along a same-origin redirect")
-                .isEqualTo(HttpClient.Redirect.NEVER);
-    }
-
-    @Test
-    void takesNoTokenOfAnotherFormHoweverLong() {
-        for (final String wrong :
-                List.of(
-                        "ghs_" + "A".repeat(30) + "\"",
-                        "ghs_" + "A".repeat(30) + "\nurl = https://evil.example",
-                        "ghs_" + "A".repeat(30) + " x",
-                        "A".repeat(256))) {
-            assertThat(
-                            PinnedJdk.githubToken(
-                                    Map.of(
-                                            "GITHUB_SERVER_URL",
-                                            "https://github.com",
-                                            PinnedJdk.TOKEN_VARIABLE,
-                                            wrong)))
-                    .as(wrong)
-                    .isNull();
-        }
-    }
-
-    private static final String TOKEN = "ghs_" + "A".repeat(36);
-
-    private static HttpClient noRedirects() {
-        return HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
-    }
-
-    private static String origin(HttpServer server) {
-        return "http://127.0.0.1:" + server.getAddress().getPort();
-    }
-
-    private static String authorization(com.sun.net.httpserver.HttpExchange exchange) {
-        final String value = exchange.getRequestHeaders().getFirst("Authorization");
-        return value == null ? "none" : value;
-    }
-
-    private static void redirect(com.sun.net.httpserver.HttpExchange exchange, String to)
-            throws IOException {
-        exchange.getResponseHeaders().add("Location", to);
-        exchange.sendResponseHeaders(302, -1);
-        exchange.close();
-    }
-
-    private static HttpServer server() throws IOException {
-        return HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-    }
-
-    private static void answer(com.sun.net.httpserver.HttpExchange exchange, int status)
-            throws IOException {
-        exchange.sendResponseHeaders(status, -1);
-        exchange.close();
-    }
-
-    private static void fetch(HttpServer server, String path, OutputStream into)
-            throws IOException {
-        PinnedJdk.fetch(
-                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build(),
-                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + path),
-                into);
-    }
-
     // More pairs than Map.of takes.
     private static Map<String, String> pairs(String... pairs) {
         final Map<String, String> map = new java.util.LinkedHashMap<>();
@@ -1578,7 +935,7 @@ class PinnedJdkTest {
     }
 
     // The Windows zip pinned with one digest, the Linux archive with another.
-    private static Snapshots.Contents windows(String windows, String linux) {
+    private static SnapshotRecipe.Contents windows(String windows, String linux) {
         final Map<String, String> values = new java.util.HashMap<>();
         for (final String key :
                 new String[] {
@@ -1596,7 +953,7 @@ class PinnedJdkTest {
         }
         values.put("graalvm.sha256", linux);
         values.put("graalvm.windows.sha256", windows);
-        return Snapshots.Contents.of(values::get);
+        return SnapshotRecipe.Contents.of(values::get);
     }
 
     private static String contentsValue(String key) {
@@ -1614,21 +971,8 @@ class PinnedJdkTest {
         };
     }
 
-    /** A zip shaped like GraalVM's for Windows, its entries named as given, each a small file. */
-    private static byte[] zip(String... entries) throws IOException {
-        final java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(bytes)) {
-            for (final String entry : entries) {
-                zip.putNextEntry(new java.util.zip.ZipEntry(entry));
-                zip.write(entry.getBytes(StandardCharsets.UTF_8));
-                zip.closeEntry();
-            }
-        }
-        return bytes.toByteArray();
-    }
-
-    private static Snapshots.Contents contents(String sha256) {
-        return Snapshots.Contents.of(
+    private static SnapshotRecipe.Contents contents(String sha256) {
+        return SnapshotRecipe.Contents.of(
                 pairs(
                                 "graalvm.version",
                                 "25.4.4.1.1",
@@ -1700,41 +1044,6 @@ class PinnedJdkTest {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException(ex);
-        }
-    }
-
-    // Prevents a host that sends one burst a minute from holding an attempt for its whole length.
-    @Test
-    void endsATransferOfSparseBursts() throws Exception {
-        final java.util.concurrent.CountDownLatch closed =
-                new java.util.concurrent.CountDownLatch(1);
-        final java.io.InputStream body =
-                new java.io.InputStream() {
-                    @Override
-                    public int read() {
-                        return -1;
-                    }
-
-                    @Override
-                    public void close() {
-                        closed.countDown();
-                    }
-                };
-        try (StallWatch watch =
-                new StallWatch(
-                        body,
-                        new PinnedJdk.Limits(
-                                java.time.Duration.ofSeconds(30),
-                                1024,
-                                java.time.Duration.ofSeconds(2)),
-                        System.nanoTime())) {
-            for (int i = 0; i < 6 && closed.getCount() > 0; i++) {
-                watch.read(150);
-                closed.await(1, java.util.concurrent.TimeUnit.SECONDS);
-            }
-            assertThat(watch.ended())
-                    .as("150 bytes once a second are no 1024 a second")
-                    .contains("stalled");
         }
     }
 }

@@ -322,16 +322,16 @@ public final class Lease implements AutoCloseable {
         // folder.
         final String apt =
                 "sudo "
-                        + Snapshots.retried("the apt lists", "apt-get update -qq")
+                        + SnapshotRecipe.retried("the apt lists", "apt-get update -qq")
                         + " >/dev/null && sudo "
-                        + Snapshots.retried("the packages", "apt-get install -y -qq " + quoted)
+                        + SnapshotRecipe.retried("the packages", "apt-get install -y -qq " + quoted)
                         + " >/dev/null";
         final String dnf =
                 "sudo "
-                        + Snapshots.retried("the packages", "dnf install -y -q " + quoted)
+                        + SnapshotRecipe.retried("the packages", "dnf install -y -q " + quoted)
                         + " >/dev/null";
         return "set -e; "
-                + Snapshots.requireFetchTools()
+                + SnapshotRecipe.requireFetchTools()
                 + "; if command -v apt-get >/dev/null; then "
                 + apt
                 + "; else "

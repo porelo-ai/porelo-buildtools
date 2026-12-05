@@ -51,7 +51,7 @@ class SnapshotsRenewTest {
         assertThat(renewal.built()).as("a current snapshot is not built again").isFalse();
         assertThat(renewal.inputs())
                 .as("the inputs it was judged by")
-                .isEqualTo(Snapshots.inputs("ubuntu"));
+                .isEqualTo(SnapshotRecipe.inputs("ubuntu"));
         assertThat(machines.done)
                 .as("nothing rented, nothing deleted")
                 .containsExactly("current ubuntu");

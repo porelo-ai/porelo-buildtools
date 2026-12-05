@@ -83,7 +83,7 @@ class MuslInstallerTest {
     @Test
     void runAloneNeedsTheRuleBesideIt() throws IOException, InterruptedException {
         final Path alone = dir.resolve("install-musl.sh");
-        try (var in = Snapshots.class.getResourceAsStream(Snapshots.MUSL_INSTALLER)) {
+        try (var in = SnapshotRecipe.class.getResourceAsStream(SnapshotRecipe.MUSL_INSTALLER)) {
             assertThat(in).as("the installer on the classpath").isNotNull();
             Files.write(alone, in.readAllBytes());
         }

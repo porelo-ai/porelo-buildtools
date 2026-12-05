@@ -4,9 +4,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -59,40 +56,19 @@ import org.jspecify.annotations.Nullable;
  * deleted and fetched anew, never unpacked.
  *
  * <p><strong>Linux and Windows, x64 alone.</strong> The running system picks the archive: the
- * tar.gz on Linux, unpacked by {@code tar}, and the zip of the same release on Windows, unpacked
- * here, where an entry that would land outside the JDK's directory is refused. Any other system or
- * architecture is refused rather than handed a JDK it cannot run.
+ * tar.gz on Linux, unpacked by {@code tar}, and the zip of the same release on Windows, unpacked by
+ * {@link ArchiveUnpacker}, where an entry that would land outside the JDK's directory is refused.
+ * Any other system or architecture is refused rather than handed a JDK it cannot run.
  *
  * <p><strong>With the job's token, to github.com alone.</strong> On GitHub, a download from {@code
  * https://github.com} goes with the job's token, so GitHub counts it against the job's own limit
  * rather than the shared runner's address. The token goes to the address asked for, and only when
- * that is on {@code https://github.com}. Redirects are followed here, not by the client, so it
- * never goes along to the signed address a release download is sent on to, and never anywhere on a
- * host's forge, whose token it would be. A 401 or 403 fails at once.
+ * that is on {@code https://github.com}. The download itself, its redirects and where the token
+ * goes are {@link PinnedDownload}'s.
  */
 final class PinnedJdk {
 
-    /**
-     * How long one attempt may take, and when its transfer counts as stalled.
-     *
-     * @param attempt how long the attempt may take at most
-     * @param bytes the bytes a second below which the transfer is too slow
-     * @param stall how long it may stay too slow, the wait for an answer included
-     */
-    record Limits(Duration attempt, int bytes, Duration stall) {
-
-        /** The rule's. */
-        static final Limits RULE =
-                new Limits(PinnedRetry.ATTEMPT, PinnedRetry.STALL_BYTES, PinnedRetry.STALL);
-    }
-
     private static final int BUFFER = 64 * 1024;
-
-    /** The one origin the job's token is sent to. */
-    static final URI GITHUB = URI.create("https://github.com");
-
-    /** Where the token is named, set by the action only on github.com. */
-    static final String TOKEN_VARIABLE = "PORELO_PINNED_GITHUB_TOKEN";
 
     /**
      * The organization's Artifactory, which keeps each pinned file under {@code
@@ -109,7 +85,7 @@ final class PinnedJdk {
      * @param base the mirror's address, under which {@code pinned/<sha256>/<file name>} lies
      * @param download how it is fetched, never with the job's token
      */
-    record Mirror(URI base, Download download) {
+    record Mirror(URI base, PinnedDownload.Download download) {
 
         /**
          * Where the mirror keeps a file.
@@ -161,81 +137,6 @@ final class PinnedJdk {
             return new URI(set);
         } catch (java.net.URISyntaxException ex) {
             throw new IOException(MIRROR_VARIABLE + " is no address", ex);
-        }
-    }
-
-    /** How many redirects a download follows. */
-    private static final int REDIRECTS = 10;
-
-    /**
-     * A token and the one origin it is sent to.
-     *
-     * @param origin scheme, host and port the token goes to, and nothing else
-     * @param token the token, never told
-     */
-    record Credential(URI origin, String token) {
-
-        @Override
-        public String toString() {
-            return "Credential[origin=" + origin + ", token=<hidden>]";
-        }
-
-        boolean isFor(URI address) {
-            return origin.getScheme().equals(address.getScheme())
-                    && origin.getHost().equalsIgnoreCase(String.valueOf(address.getHost()))
-                    && port(origin) == port(address);
-        }
-
-        private static int port(URI address) {
-            if (address.getPort() >= 0) {
-                return address.getPort();
-            }
-            return "https".equals(address.getScheme()) ? 443 : 80;
-        }
-    }
-
-    /**
-     * The job's token for github.com, when the job runs on github.com and was given one.
-     *
-     * @param env the job's environment
-     * @return the credential, or {@code null} on a host's forge, without a token, or with one not
-     *     of a token's form
-     */
-    static @Nullable Credential githubToken(Map<String, String> env) {
-        final String token = env.get(TOKEN_VARIABLE);
-        if (!GITHUB.toString().equals(env.get("GITHUB_SERVER_URL"))
-                || token == null
-                || !token.matches("[A-Za-z0-9_]{20,255}")) {
-            return null;
-        }
-        return new Credential(GITHUB, token);
-    }
-
-    /** Where an archive is fetched from. */
-    interface Download {
-
-        /**
-         * Writes what an address serves into a stream.
-         *
-         * @param address where the archive is
-         * @param into where its bytes go
-         * @throws Unavailable if the server could not answer, and asking again may help
-         * @throws IOException if it cannot be fetched completely, and asking again will not help
-         */
-        void to(URI address, OutputStream into) throws IOException;
-    }
-
-    /** A download that may answer next time: a 5xx, or a connection that failed or broke off. */
-    static final class Unavailable extends IOException {
-
-        private static final long serialVersionUID = 1L;
-
-        Unavailable(String message) {
-            super(message);
-        }
-
-        Unavailable(String message, Throwable cause) {
-            super(message, cause);
         }
     }
 
@@ -313,11 +214,11 @@ final class PinnedJdk {
                             + "; there is one for Linux and Windows on x86-64");
         }
 
-        String url(Snapshots.Contents contents) {
+        String url(SnapshotRecipe.Contents contents) {
             return this == WINDOWS_X64 ? contents.graalvmWindowsUrl() : contents.graalvmUrl();
         }
 
-        String sha256(Snapshots.Contents contents) {
+        String sha256(SnapshotRecipe.Contents contents) {
             return this == WINDOWS_X64 ? contents.graalvmWindowsSha256() : contents.graalvmSha256();
         }
     }
@@ -345,7 +246,8 @@ final class PinnedJdk {
      * @throws IOException if it cannot be fetched, does not match its digest, or does not unpack to
      *     a JDK
      */
-    static Installed install(Snapshots.Contents contents, Path home, Download download)
+    static Installed install(
+            SnapshotRecipe.Contents contents, Path home, PinnedDownload.Download download)
             throws IOException {
         return install(
                 contents,
@@ -371,9 +273,9 @@ final class PinnedJdk {
      *     a JDK
      */
     static Installed install(
-            Snapshots.Contents contents,
+            SnapshotRecipe.Contents contents,
             Path home,
-            Download download,
+            PinnedDownload.Download download,
             @Nullable Path cache,
             Pause pause,
             Consumer<String> say)
@@ -396,10 +298,10 @@ final class PinnedJdk {
      *     a JDK
      */
     static Installed install(
-            Snapshots.Contents contents,
+            SnapshotRecipe.Contents contents,
             Platform platform,
             Path home,
-            Download download,
+            PinnedDownload.Download download,
             @Nullable Path cache,
             Pause pause,
             Consumer<String> say)
@@ -424,10 +326,10 @@ final class PinnedJdk {
      *     a JDK
      */
     static Installed install(
-            Snapshots.Contents contents,
+            SnapshotRecipe.Contents contents,
             Platform platform,
             Path home,
-            Download download,
+            PinnedDownload.Download download,
             @Nullable Mirror mirror,
             @Nullable Path cache,
             Pause pause,
@@ -483,7 +385,7 @@ final class PinnedJdk {
             URI address,
             String pinned,
             Path archive,
-            Download download,
+            PinnedDownload.Download download,
             @Nullable Mirror mirror,
             Pause pause,
             Consumer<String> say)
@@ -562,7 +464,7 @@ final class PinnedJdk {
 
     // Windows keeps no executable bit, so there a tool is a regular file.
     private static Installed checked(
-            Snapshots.Contents contents, Platform platform, Path home, String source)
+            SnapshotRecipe.Contents contents, Platform platform, Path home, String source)
             throws IOException {
         for (final String tool : platform.tools) {
             final Path file = home.resolve("bin").resolve(tool);
@@ -578,7 +480,7 @@ final class PinnedJdk {
     private static String fetchedDigest(
             URI address,
             Path archive,
-            Download download,
+            PinnedDownload.Download download,
             Pause pause,
             Consumer<String> say,
             Instant start,
@@ -592,14 +494,14 @@ final class PinnedJdk {
                     OutputStream hashed = new java.security.DigestOutputStream(out, sha256)) {
                 download.to(address, hashed);
                 return HexFormat.of().formatHex(sha256.digest());
-            } catch (Unavailable ex) {
+            } catch (PinnedDownload.Unavailable ex) {
                 final Duration elapsed = Duration.between(start, pause.now());
                 final Optional<Duration> after =
                         attempt >= attempts
                                 ? Optional.empty()
                                 : PinnedRetry.pauseAfter(attempt, elapsed, deadline);
                 if (after.isEmpty()) {
-                    throw new Unavailable(
+                    throw new PinnedDownload.Unavailable(
                             ex.getMessage()
                                     + "; given up after "
                                     + attempt
@@ -657,342 +559,11 @@ final class PinnedJdk {
                 StandardOpenOption.APPEND);
     }
 
-    /**
-     * Fetches over HTTPS, following the redirect GitHub answers a release download with.
-     *
-     * @param credential the token for its one origin, or {@code null}
-     * @return the download
-     */
-    static Download overHttps(@Nullable Credential credential) {
-        final HttpClient http = client();
-        return (address, into) -> {
-            if (!"https".equals(address.getScheme())) {
-                throw new IOException(
-                        "refusing to fetch a JDK over " + address.getScheme() + ": " + address);
-            }
-            fetch(http, address, credential, into);
-        };
-    }
-
-    /**
-     * The client a download goes through: it follows no redirect itself, so {@link #fetch} decides
-     * where the token goes.
-     *
-     * @return the client
-     */
-    static HttpClient client() {
-        return HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(Duration.ofSeconds(30))
-                .build();
-    }
-
-    /**
-     * Where a redirect leads, refused when it is no address, not http(s), or leaves https.
-     *
-     * @param at the address that answered the redirect
-     * @param location its {@code Location}
-     * @param name how the download is named in a failure
-     * @return the next address
-     * @throws IOException when it is refused
-     */
-    static URI redirected(URI at, String location, String name) throws IOException {
-        final URI next;
-        try {
-            next = at.resolve(location.strip());
-        } catch (IllegalArgumentException ex) {
-            throw new IOException(name + " redirected to an address that is none", ex);
-        }
-        if (next.getHost() == null
-                || !("https".equalsIgnoreCase(next.getScheme())
-                        || "http".equalsIgnoreCase(next.getScheme()))
-                || ("https".equalsIgnoreCase(at.getScheme())
-                        && !"https".equalsIgnoreCase(next.getScheme()))) {
-            throw new IOException(name + " redirected to " + next.getScheme() + ", not https");
-        }
-        return next;
-    }
-
-    /**
-     * Fetches an address once and tells what asking again may help with from what it will not.
-     *
-     * @param http the client
-     * @param address where the archive is
-     * @param into where its bytes go
-     * @throws Unavailable if the server answered a 5xx, or the connection failed or broke off
-     * @throws IOException if the server answered anything else but 200, or writing failed
-     */
-    static void fetch(HttpClient http, URI address, OutputStream into) throws IOException {
-        fetch(http, address, null, into);
-    }
-
-    /**
-     * Fetches an address once, following its redirects, with a token for its one origin.
-     *
-     * @param http the client, which follows no redirect itself
-     * @param address where the archive is
-     * @param credential the token and the one origin it goes to, or {@code null}
-     * @param into where its bytes go
-     * @throws Unavailable if the server answered a 5xx, or the connection failed or broke off
-     * @throws IOException if the server answered anything else but 200, or writing failed
-     */
-    static void fetch(
-            HttpClient http, URI address, @Nullable Credential credential, OutputStream into)
-            throws IOException {
-        fetch(http, address, credential, into, Limits.RULE);
-    }
-
-    /**
-     * As {@link #fetch(HttpClient, URI, Credential, OutputStream)}, with limits of its own.
-     *
-     * @param http the client, which follows no redirect itself
-     * @param address where the archive is
-     * @param credential the token and the one origin it goes to, or {@code null}
-     * @param into where its bytes go
-     * @param limits when the attempt ends
-     * @throws Unavailable if the server answered a 5xx, the connection failed or broke off, or a
-     *     limit passed
-     * @throws IOException if the server answered anything else but 200, or writing failed
-     */
-    static void fetch(
-            HttpClient http,
-            URI address,
-            @Nullable Credential credential,
-            OutputStream into,
-            Limits limits)
-            throws IOException {
-        final long started = System.nanoTime();
-        URI at = address;
-        String name = address.toString();
-        for (int hop = 0; ; hop++) {
-            // The token goes with the address asked for, and never along a redirect, wherever it
-            // leads.
-            final HttpResponse<InputStream> response =
-                    send(http, at, hop == 0 ? credential : null, name, limits, started);
-            final int status = response.statusCode();
-            final Optional<String> location = response.headers().firstValue("Location");
-            if (isRedirect(status) && location.isPresent()) {
-                response.body().close();
-                if (hop >= REDIRECTS) {
-                    throw new IOException(
-                            address + " redirected more than " + REDIRECTS + " times");
-                }
-                final URI next = redirected(at, location.get(), name);
-                at = next;
-                // Where a release download is sent on carries its signature in the query: named by
-                // its host alone.
-                name =
-                        address
-                                + " (redirected to "
-                                + next.getScheme()
-                                + "://"
-                                + next.getRawAuthority()
-                                + ")";
-                continue;
-            }
-            answered(name, response, into, limits, started);
-            return;
-        }
-    }
-
-    private static boolean isRedirect(int status) {
-        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
-    }
-
-    private static HttpResponse<InputStream> send(
-            HttpClient http,
-            URI address,
-            @Nullable Credential credential,
-            String name,
-            Limits limits,
-            long started)
-            throws IOException {
-        final Duration left = limits.attempt().minus(Duration.ofNanos(System.nanoTime() - started));
-        if (!left.isPositive()) {
-            throw new Unavailable(
-                    name + " took longer than " + limits.attempt().toSeconds() + " s");
-        }
-        final HttpRequest.Builder request;
-        try {
-            // Until the answer's headers; the body is timed by its reading.
-            request =
-                    HttpRequest.newBuilder(address)
-                            .timeout(left.compareTo(limits.stall()) < 0 ? left : limits.stall())
-                            .GET();
-        } catch (IllegalArgumentException ex) {
-            throw new IOException(name + " is no address to fetch", ex);
-        }
-        if (credential != null && credential.isFor(address)) {
-            request.header("Authorization", "Bearer " + credential.token());
-        }
-        try {
-            return http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted while fetching " + name, ex);
-        } catch (IOException ex) {
-            throw new Unavailable(
-                    name + " could not be reached: " + ex.getClass().getSimpleName(), ex);
-        }
-    }
-
-    private static void answered(
-            String address,
-            HttpResponse<InputStream> response,
-            OutputStream into,
-            Limits limits,
-            long started)
-            throws IOException {
-        try (InputStream body = response.body()) {
-            final int status = response.statusCode();
-            if (status >= 500 && status < 600) {
-                throw new Unavailable(address + " answered HTTP " + status);
-            }
-            if (status != 200) {
-                throw new IOException(address + " answered HTTP " + status);
-            }
-            copy(address, body, into, limits, started);
-        }
-    }
-
-    // Not transferTo: a body that breaks off is worth another attempt, a disk that is full is not.
-    private static void copy(
-            String address, InputStream body, OutputStream into, Limits limits, long started)
-            throws IOException {
-        final byte[] buffer = new byte[BUFFER];
-        try (StallWatch watch = new StallWatch(body, limits, started)) {
-            while (true) {
-                final int read;
-                try {
-                    read = body.read(buffer);
-                } catch (IOException ex) {
-                    final String ended = watch.ended();
-                    throw new Unavailable(
-                            address
-                                    + (ended == null
-                                            ? " broke off: " + ex.getClass().getSimpleName()
-                                            : " " + ended),
-                            ex);
-                }
-                final String ended = watch.ended();
-                if (ended != null) {
-                    throw new Unavailable(address + " " + ended);
-                }
-                if (read < 0) {
-                    return;
-                }
-                watch.read(read);
-                into.write(buffer, 0, read);
-            }
-        }
-    }
-
     private static void unpack(Platform platform, Path archive, Path home) throws IOException {
         if (platform == Platform.WINDOWS_X64) {
-            unzip(archive, home);
+            ArchiveUnpacker.unzip(archive, home);
         } else {
-            untar(archive, home);
-        }
-    }
-
-    /**
-     * Unpacks a zip into a directory, without its first path component, as {@code tar
-     * --strip-components=1} does.
-     *
-     * <p>Here rather than by a tool: Windows' {@code tar} is another program than Linux's, and this
-     * one is tested where the build runs. Its digest was checked before, so the archive is the
-     * pinned one; an entry leaving the directory is refused all the same.
-     *
-     * @param archive the zip
-     * @param home where its contents go
-     * @throws IOException if it cannot be read, or an entry would land outside {@code home}
-     */
-    static void unzip(Path archive, Path home) throws IOException {
-        final Path root = home.toAbsolutePath().normalize();
-        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(archive.toFile())) {
-            // Every entry judged before the first is written, so a refused archive leaves nothing.
-            final List<? extends java.util.zip.ZipEntry> entries =
-                    java.util.Collections.list(zip.entries());
-            final Map<java.util.zip.ZipEntry, Path> targets = new java.util.LinkedHashMap<>();
-            final java.util.Set<Path> files = new java.util.HashSet<>();
-            for (final java.util.zip.ZipEntry entry : entries) {
-                final Path target = target(archive, root, entry.getName());
-                if (target == null) {
-                    continue;
-                }
-                if (!directory(entry) && !files.add(target)) {
-                    throw new IOException(
-                            archive + " holds " + target + " twice; nothing was unpacked");
-                }
-                targets.put(entry, target);
-            }
-            for (final Map.Entry<java.util.zip.ZipEntry, Path> each : targets.entrySet()) {
-                final java.util.zip.ZipEntry entry = each.getKey();
-                final Path target = each.getValue();
-                if (directory(entry)) {
-                    Files.createDirectories(target);
-                    continue;
-                }
-                Files.createDirectories(target.getParent());
-                try (InputStream in = zip.getInputStream(entry)) {
-                    Files.copy(in, target);
-                }
-            }
-        }
-    }
-
-    // A directory written on Windows may end in a backslash, which ZipEntry does not count.
-    private static boolean directory(java.util.zip.ZipEntry entry) {
-        return entry.isDirectory() || entry.getName().endsWith("\\");
-    }
-
-    /**
-     * Where an entry goes, without its first path component.
-     *
-     * <p>A backslash is read as the separator Windows takes it for; a drive's colon and a NUL,
-     * which one system reads as a name and another does not, are refused outright.
-     *
-     * @return the target, or null for the top directory itself and a file beside it
-     */
-    private static @Nullable Path target(Path archive, Path root, String entry) throws IOException {
-        final String name = entry.replace('\\', '/');
-        if (name.indexOf(':') >= 0 || name.indexOf('\0') >= 0) {
-            throw new IOException(archive + " holds " + entry + ", which no system reads alike");
-        }
-        final int slash = name.indexOf('/');
-        final String stripped = slash < 0 ? "" : name.substring(slash + 1);
-        if (stripped.isEmpty()) {
-            return null;
-        }
-        final Path target = root.resolve(stripped).normalize();
-        if (!target.startsWith(root) || target.equals(root)) {
-            throw new IOException(archive + " holds " + entry + ", which leaves " + root);
-        }
-        return target;
-    }
-
-    // tar rather than a reader of our own: it is on every runner and every snapshot, and the recipe
-    // the snapshots run unpacks the same archive with the same command.
-    private static void untar(Path archive, Path home) throws IOException {
-        final Process tar =
-                new ProcessBuilder(
-                                "tar",
-                                "-xzf",
-                                archive.toString(),
-                                "-C",
-                                home.toString(),
-                                "--strip-components=1")
-                        .redirectErrorStream(true)
-                        .start();
-        final String said = new String(tar.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        try {
-            if (tar.waitFor() != 0) {
-                throw new IOException(
-                        "could not unpack the JDK into " + home + ": " + said.strip());
-            }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted while unpacking the JDK", ex);
+            ArchiveUnpacker.untar(archive, home);
         }
     }
 

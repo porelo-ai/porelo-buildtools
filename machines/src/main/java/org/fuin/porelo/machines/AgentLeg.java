@@ -271,7 +271,7 @@ public final class AgentLeg {
                         "\n-- the image cache, and "
                                 + (users.size() - 1)
                                 + " more accounts to run scenarios beside each other --");
-                run(lease, Snapshots.mirror(Snapshots.Contents.pinned().registry()));
+                run(lease, SnapshotRecipe.mirror(SnapshotRecipe.Contents.pinned().registry()));
                 for (final String extra : users.subList(1, users.size())) {
                     run(lease, account(extra, lease.authorizedKeys()));
                     try (RemoteSession as =
@@ -798,17 +798,18 @@ public final class AgentLeg {
                 """
                     .replace("@BASE@", artifactory)
                     .replace("@CHANNEL@", channel)
-                    .replace("@FETCH_TOOLS@", Snapshots.fetchTools())
+                    .replace("@FETCH_TOOLS@", SnapshotRecipe.fetchTools())
                     .replace(
                             "@PODMAN@",
-                            Snapshots.retried("the packages", "dnf install -y -q podman"))
+                            SnapshotRecipe.retried("the packages", "dnf install -y -q podman"))
                     .replace(
                             "@PORELO@",
-                            Snapshots.retried(
+                            SnapshotRecipe.retried(
                                     "the Porelo packages", "dnf install -y -q porelo @PACKAGE@"))
                     .replace(
                             "@ALSO@",
-                            Snapshots.retried("the Porelo packages", "dnf install -y -q \"$p\""))
+                            SnapshotRecipe.retried(
+                                    "the Porelo packages", "dnf install -y -q \"$p\""))
                     .replace("@PACKAGE@", installs)
                     .replace("@ALWAYS@", String.join(" ", ALWAYS));
         }
@@ -830,21 +831,22 @@ public final class AgentLeg {
                 else echo "$p is not offered by the repository - this machine will pass no message"; fi
             done
             """
-                .replace("@FETCH_TOOLS@", Snapshots.fetchTools())
-                .replace("@UPDATE@", Snapshots.retried("the apt lists", "apt-get update -qq"))
+                .replace("@FETCH_TOOLS@", SnapshotRecipe.fetchTools())
+                .replace("@UPDATE@", SnapshotRecipe.retried("the apt lists", "apt-get update -qq"))
                 .replace(
                         "@PODMAN@",
-                        Snapshots.retried(
+                        SnapshotRecipe.retried(
                                 "the packages",
                                 "apt-get install -y -qq ca-certificates curl gnupg podman"))
                 .replace(
                         "@PORELO@",
-                        Snapshots.retried(
+                        SnapshotRecipe.retried(
                                 "the Porelo packages", "apt-get install -y -qq porelo @PACKAGE@"))
                 .replace(
                         "@ALSO@",
-                        Snapshots.retried("the Porelo packages", "apt-get install -y -qq \"$p\""))
-                .replace("@FETCH_DIR@", Snapshots.FETCH_DIR)
+                        SnapshotRecipe.retried(
+                                "the Porelo packages", "apt-get install -y -qq \"$p\""))
+                .replace("@FETCH_DIR@", SnapshotRecipe.FETCH_DIR)
                 .replace("@ALWAYS@", String.join(" ", ALWAYS))
                 .replace("@KEY@", artifactory + "/api/security/keypair/porelo-packages/public")
                 .replace("@KEY_SHA256@", KEY_SHA256)

@@ -104,8 +104,8 @@ public final class Main {
                     args,
                     complain,
                     env,
-                    PinnedJdk.overHttps(PinnedJdk.githubToken(env)),
-                    PinnedJdk.overHttps(null));
+                    PinnedDownload.overHttps(PinnedDownload.githubToken(env)),
+                    PinnedDownload.overHttps(null));
         }
         if (args.length > 0 && "musl".equals(args[0])) {
             return musl(args, complain, System.out::println, Main::runInBash);
@@ -561,7 +561,7 @@ public final class Main {
             String[] args,
             Consumer<String> complain,
             Map<String, String> env,
-            PinnedJdk.Download download)
+            PinnedDownload.Download download)
             throws IOException {
         return jdk(args, complain, env, download, download);
     }
@@ -582,8 +582,8 @@ public final class Main {
             String[] args,
             Consumer<String> complain,
             Map<String, String> env,
-            PinnedJdk.Download download,
-            PinnedJdk.Download mirror)
+            PinnedDownload.Download download,
+            PinnedDownload.Download mirror)
             throws IOException {
         final PinnedJdk.Platform platform;
         try {
@@ -610,7 +610,7 @@ public final class Main {
             String[] args,
             Consumer<String> complain,
             Map<String, String> env,
-            PinnedJdk.Download download,
+            PinnedDownload.Download download,
             PinnedJdk.Platform platform)
             throws IOException {
         return jdk(args, complain, env, download, download, platform);
@@ -633,8 +633,8 @@ public final class Main {
             String[] args,
             Consumer<String> complain,
             Map<String, String> env,
-            PinnedJdk.Download download,
-            PinnedJdk.Download mirrorDownload,
+            PinnedDownload.Download download,
+            PinnedDownload.Download mirrorDownload,
             PinnedJdk.Platform platform)
             throws IOException {
         String into = null;
@@ -664,7 +664,7 @@ public final class Main {
                 }
             }
         }
-        final Snapshots.Contents contents = Snapshots.Contents.pinned();
+        final SnapshotRecipe.Contents contents = SnapshotRecipe.Contents.pinned();
         if (digest) {
             System.out.println(platform.sha256(contents));
             return 0;
@@ -742,7 +742,7 @@ public final class Main {
     static int musl(String[] args, Consumer<String> complain, Consumer<String> say, Installer run)
             throws IOException {
         if (args.length == 2 && "--pins".equals(args[1])) {
-            muslPins(Snapshots.muslInstaller()).forEach(say);
+            muslPins(SnapshotRecipe.muslInstaller()).forEach(say);
             return 0;
         }
         if (args.length > 1) {
@@ -753,7 +753,7 @@ public final class Main {
                             + " environment (default ~/.local/opt)");
             return 2;
         }
-        return run.run(Snapshots.muslInstaller());
+        return run.run(SnapshotRecipe.muslInstaller());
     }
 
     /**

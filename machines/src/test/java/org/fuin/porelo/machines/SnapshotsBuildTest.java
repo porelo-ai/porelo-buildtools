@@ -83,11 +83,11 @@ class SnapshotsBuildTest {
                 .containsExactly(
                         "rent ubuntu-26.04 for porelo-snapshot-ubuntu",
                         "shutdown 77",
-                        "snapshot 77 ubuntu " + Snapshots.inputs("ubuntu"),
+                        "snapshot 77 ubuntu " + SnapshotRecipe.inputs("ubuntu"),
                         "released");
         assertThat(machine.commands)
                 .containsExactly(
-                        Snapshots.recipe("ubuntu"),
+                        SnapshotRecipe.recipe("ubuntu"),
                         "cat > /tmp/install-musl.sh && chmod +x /tmp/install-musl.sh\tthe installer",
                         "su - build -c 'bash /tmp/install-musl.sh'");
         assertThat(machine.releases).as("the machine given back once").isEqualTo(1);
