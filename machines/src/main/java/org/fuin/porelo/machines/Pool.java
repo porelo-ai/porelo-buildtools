@@ -147,7 +147,7 @@ public record Pool(List<Vm> vms) {
                     "The pool file "
                             + file
                             + " still carries 'runKey': the run key comes from "
-                            + Main.POOL_SSH
+                            + Environment.POOL_SSH
                             + " or --key, never from the pool file.");
         }
         if (vms.isEmpty()) {

@@ -136,7 +136,7 @@ class PinnedJdkTest {
         final int code;
         try {
             code =
-                    Main.jdk(
+                    JdkCommand.run(
                             new String[] {"jdk", "--print-sha256"},
                             message -> {
                                 throw new AssertionError(message);
@@ -282,7 +282,7 @@ class PinnedJdkTest {
         final List<String> said = new ArrayList<>();
 
         assertThat(
-                        Main.jdk(
+                        JdkCommand.run(
                                 new String[] {
                                     "jdk", "--github", "--into", dir.resolve("jdk").toString()
                                 },
@@ -301,7 +301,7 @@ class PinnedJdkTest {
         final List<String> said = new ArrayList<>();
 
         assertThat(
-                        Main.jdk(
+                        JdkCommand.run(
                                 new String[] {"jdk"},
                                 said::add,
                                 Map.of(),
@@ -765,7 +765,7 @@ class PinnedJdkTest {
         final int code;
         try {
             code =
-                    Main.jdk(
+                    JdkCommand.run(
                             new String[] {"jdk", "--print-sha256"},
                             message -> {
                                 throw new AssertionError(message);
@@ -793,7 +793,7 @@ class PinnedJdkTest {
 
         assertThatThrownBy(
                         () ->
-                                Main.jdk(
+                                JdkCommand.run(
                                         new String[] {
                                             "jdk",
                                             "--into",
@@ -817,7 +817,7 @@ class PinnedJdkTest {
         final List<String> said = new ArrayList<>();
 
         assertThat(
-                        Main.jdk(
+                        JdkCommand.run(
                                 new String[] {
                                     "jdk", "--into", dir.resolve("jdk").toString(), "--cache", " "
                                 },
@@ -836,7 +836,7 @@ class PinnedJdkTest {
         final List<String> said = new ArrayList<>();
 
         assertThat(
-                        Main.jdk(
+                        JdkCommand.run(
                                 new String[] {
                                     "jdk", "--into", dir.resolve("jdk").toString(), "--cache"
                                 },

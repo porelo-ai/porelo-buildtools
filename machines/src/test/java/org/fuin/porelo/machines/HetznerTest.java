@@ -823,7 +823,7 @@ class HetznerTest {
                                     Main.run(
                                             args.toArray(String[]::new),
                                             message -> {},
-                                            Map.of(Main.OLD_SSH_KEY, "test key"),
+                                            Map.of(Environment.OLD_SSH_KEY, "test key"),
                                             () -> source))
                     .as("%s retains --type and the previous key variable", command)
                     .hasMessage("acquisition recorded");

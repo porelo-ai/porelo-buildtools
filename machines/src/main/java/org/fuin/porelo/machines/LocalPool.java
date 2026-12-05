@@ -57,10 +57,12 @@ public final class LocalPool implements Machines {
      * @return Whether it did.
      */
     static boolean tookThePool(java.util.Map<String, String> env) {
-        final @Nullable String pool = env.get(Main.POOL);
-        final @Nullable String current = env.get(Main.API_TOKEN);
+        final @Nullable String pool = env.get(Environment.POOL);
+        final @Nullable String current = env.get(Environment.API_TOKEN);
         final @Nullable String token =
-                current != null && !current.isBlank() ? current : env.get(Main.OLD_API_TOKEN);
+                current != null && !current.isBlank()
+                        ? current
+                        : env.get(Environment.OLD_API_TOKEN);
         return pool != null && !pool.isBlank() && (token == null || token.isBlank());
     }
 
