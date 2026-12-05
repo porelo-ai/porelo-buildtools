@@ -42,13 +42,18 @@ final class CheckProviders {
     private static final Set<String> EXEMPT =
             Set.of(
                     "machines/src/main/java/org/fuin/porelo/machines/Hetzner.java",
+                    "machines/src/main/java/org/fuin/porelo/machines/HetznerImages.java",
+                    "machines/src/main/java/org/fuin/porelo/machines/HetznerPlacement.java",
+                    "machines/src/main/java/org/fuin/porelo/machines/HetznerServers.java",
+                    "machines/src/main/java/org/fuin/porelo/machines/HetznerSweeper.java",
                     "machines/src/main/java/org/fuin/porelo/machines/CentralSetup.java",
                     "machines/src/main/java/org/fuin/porelo/machines/Api.java",
                     "machines/src/main/java/org/fuin/porelo/machines/Fingerprint.java",
                     "machines/src/test/java/org/fuin/porelo/machines/HetznerTest.java",
+                    "machines/src/test/java/org/fuin/porelo/machines/HetznerPlacementTest.java",
+                    "machines/src/test/java/org/fuin/porelo/machines/HetznerServersTest.java",
                     "machines/src/test/java/org/fuin/porelo/machines/StubApi.java",
                     "machines/src/test/java/org/fuin/porelo/machines/FingerprintTest.java",
-                    "machines/src/test/java/org/fuin/porelo/machines/HostKeyPairTest.java",
                     "release/src/main/java/org/fuin/porelo/release/CheckProviders.java",
                     "release/src/test/java/org/fuin/porelo/release/CheckProvidersTest.java",
                     "CHANGELOG.md");

@@ -105,7 +105,7 @@ class HostKeyPairTest {
             throws IOException {
         final HostKeyPair pair = HostKeyPair.generate();
 
-        final List<String> lines = Hetzner.userData(pair).lines().toList();
+        final List<String> lines = HetznerServers.userData(pair).lines().toList();
 
         assertThat(lines)
                 .as("cloud-init reads only a file that says what it is")
