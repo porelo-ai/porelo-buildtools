@@ -35,8 +35,8 @@ documents.
 - **The tests that read this repository's own documents, workflows, settings and pins live in `repo-checks`** and
   run alone with `./mvnw -B -s settings.xml -pl repo-checks -am install -DskipTests` and then
   `./mvnw -B -s settings.xml -pl repo-checks verify`; besides them only the machines tests of the shared fetch
-  scripts and the downloads key (`PinnedImageTest`, `PinnedKeyTest`, `PinnedPackagesTest`, `PinnedRetryTest`,
-  `WrapperDistTest`) read them, and the Shared rules check runs those too.
+  and Artifactory scripts and the downloads key (`ArtifactoryTest`, `PinnedImageTest`, `PinnedKeyTest`,
+  `PinnedPackagesTest`, `PinnedRetryTest`, `WrapperDistTest`) read them, and the Shared rules check runs those too.
 - **Skills used:** `graal`, `java-code-review`, `test-quality`, `security-audit`, `concurrency-review`,
   `clean-code`, `solid-principles`.
 

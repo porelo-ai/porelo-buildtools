@@ -1,0 +1,24 @@
+# Artifactory's REST interface over curl, as one helper every Porelo repository's Build sources instead of a copy of
+# its own: this step only names the helper's path, so a later step of the same job runs '. "$PORELO_ARTIFACTORY"' and
+# calls its functions (art_login, art_put, art_api, art_read, art_asked, art_address, art_unreleased, art_ask,
+# artifactory_put, index_read); run as 'bash "$PORELO_ARTIFACTORY" probe|put|get' it is a command line. The helper and the pinned.sh it sources come with this action's commit, so a caller's pinned
+# 'uses:' pins them too. Nothing here reads a token: art_login takes JF_ACCESS_TOKEN from the calling step's own
+# environment.
+name: Artifactory helper
+description: Names the path of the shared Artifactory helper, for a later step to source.
+outputs:
+    script:
+        description: The helper's absolute path, also exported as PORELO_ARTIFACTORY.
+        value: ${{ steps.path.outputs.script }}
+runs:
+    using: composite
+    steps:
+        - id: path
+          name: Name the Artifactory helper
+          shell: bash
+          run: |
+              set -eu
+              script=$GITHUB_ACTION_PATH/artifactory.sh
+              [ -r "$script" ] || { echo "the Artifactory helper is missing at $script" >&2; exit 1; }
+              echo "script=$script" >> "$GITHUB_OUTPUT"
+              echo "PORELO_ARTIFACTORY=$script" >> "$GITHUB_ENV"

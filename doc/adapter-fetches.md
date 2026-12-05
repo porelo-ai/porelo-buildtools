@@ -10,7 +10,6 @@ defined, beside the shared scripts.
 |---|---|
 | `.github/actions/porelo-fetch/` | `check-shared`, byte for byte |
 | `.github/actions/pinned-jdk/action.yml` | the pattern; it calls `wrapper-dist.sh maven` |
-| `.github/scripts/artifactory.sh` | the pattern; its calls run under `pinned_retry --attempt` |
 | `.github/scripts/package-list.sh` | the pattern |
 | the two `-Daether.connector.*` lines of `.mvn/jvm.config` | the pattern |
 
@@ -23,6 +22,42 @@ defined, beside the shared scripts.
 - The Build: the tools step (only what the runner lacks), `check-fetches` beside `check-actions`, the conditional
   publisher check, `pinned-mirror` after the upload, and every read of an index under `pinned_retry`.
 - The update workflow: the `packages` job, the only one beside `update` that writes.
+
+## Use the shared Artifactory helper
+
+Name the action by the commit of its release, with the exact version beside it. Replace the commit and version
+placeholders with the release's forty hexadecimal digits and version:
+
+```yaml
+- uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@<40-digit-commit> # v0.x.y
+- name: Upload a package
+  env:
+      JF_URL: ${{ vars.JF_URL }}
+      JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+  run: |
+      . "$PORELO_ARTIFACTORY"
+      art_login
+      art_put dist/example.zip packages/example/
+```
+
+The action exports `PORELO_ARTIFACTORY` for later steps of the job and exposes the same path as its `script` output.
+The helper finds `pinned.sh` inside the pinned action checkout. Keep the token in the step that calls the helper;
+the action's path step needs none. The protected `publish` job of `release.yml` accepts only runner commands and
+cannot use this action.
+
+The same file is also a command line, for a step that calls one thing and needs no functions:
+
+```yaml
+- run: bash "$PORELO_ARTIFACTORY" probe "$URL"
+- run: bash "$PORELO_ARTIFACTORY" put dist/example.zip "$JF_URL/artifactory/packages/example/"
+  env:
+      JF_URL: ${{ vars.JF_URL }}
+      JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+- run: bash "$PORELO_ARTIFACTORY" get "$URL" example.zip
+```
+
+`probe` prints 200, 206 or 404 and fails on anything else; `put` makes one attempt and counts only a 2xx; `get` reads
+without a token. A caller that wants a retry wraps the whole call in `pinned_retry`.
 
 ## Rules the steps keep
 
@@ -40,8 +75,8 @@ defined, beside the shared scripts.
 ## The order
 
 1. Copy the folder, and move every `pinned.sh` source line to it.
-2. `pinned-jdk`, `.mvn/jvm.config`, `artifactory.sh`.
-3. The package list, the tools step; delete `runner-apt`.
+2. `pinned-jdk`, `.mvn/jvm.config`, the pinned `artifactory` action.
+3. The package list and the tools step.
 4. `downloads.yml`, `check-fetches`, `pinned-mirror`.
 5. The conditional publisher check, the update workflow's job.
 6. The whole run, then the GitHub part after the push.

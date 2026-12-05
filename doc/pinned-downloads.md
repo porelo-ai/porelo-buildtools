@@ -46,6 +46,30 @@ porelo-buildtools. It needs bash, curl and sha256sum, so it runs on a runner, in
 
 What the two say goes to standard error, so it reaches the log.
 
+## Use the Artifactory helper in a job
+
+You want a later step to call Artifactory through the shared helper. Pin the action to the release's forty-digit
+commit and write its exact version beside it, replacing both placeholders:
+
+```yaml
+- id: artifactory
+  uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@<40-digit-commit> # v0.x.y
+- name: Upload a package
+  env:
+      JF_URL: ${{ vars.JF_URL }}
+      JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+  run: |
+      . "$PORELO_ARTIFACTORY"
+      art_login
+      art_put dist/example.zip packages/example/
+```
+
+The helper's path is also the action's `script` output, `${{ steps.artifactory.outputs.script }}`. The action names
+the path; the calling step supplies the token. Its commit pins the helper and the `pinned.sh` it sources together.
+Use it in a job that permits fetched actions; `release.yml`'s protected `publish` job permits only runner commands.
+
+In detail: [An agent adapter's outside fetches](adapter-fetches.md).
+
 ## Place the wrapper's distribution
 
 You want a Maven or Gradle wrapper to find its distribution already in place, fetched by the same rule and with the

@@ -94,3 +94,5 @@ hosts:
 exempt:
   - file: porelo.yml
     reason: Porelo's porelo.yml cannot COPY the checkout, so its Containerfile cannot call the shared scripts.
+  - file: .github/actions/artifactory/artifactory.sh
+    reason: The shared Artifactory client; each call is https only with a connect timeout, held by ArtifactoryTest.

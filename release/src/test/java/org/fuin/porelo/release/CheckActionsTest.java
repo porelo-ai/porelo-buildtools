@@ -36,6 +36,68 @@ class CheckActionsTest {
     }
 
     @Test
+    void acceptsTheSharedArtifactoryActionPinnedToACommitAndVersion() throws IOException {
+        workflow(
+                "      - uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@"
+                        + COMMIT
+                        + " # v0.5.3\n");
+
+        assertThat(check(directory)).as(stderr()).isZero();
+        assertThat(stdout())
+                .as("the cross-repository action is checked")
+                .contains("OK    1 step(s)");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"v0.5.3", "main"})
+    void refusesTheSharedArtifactoryActionByATagOrBranch(String reference) throws IOException {
+        workflow(
+                "      - uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@"
+                        + reference
+                        + " # v0.5.3\n");
+
+        assertThat(check(directory)).as("a movable action must be refused").isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .as("the refusal names the action and its movable reference")
+                .contains("porelo-ai/porelo-buildtools/.github/actions/artifactory@" + reference)
+                .contains("names a tag or a branch, not a commit");
+    }
+
+    @Test
+    void refusesTheSharedArtifactoryActionWithoutItsVersionComment() throws IOException {
+        workflow(
+                "      - uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@"
+                        + COMMIT
+                        + "\n");
+
+        assertThat(check(directory))
+                .as("an unreadable pin must be refused")
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .as("the refusal explains the missing version")
+                .contains("porelo-ai/porelo-buildtools/.github/actions/artifactory@" + COMMIT)
+                .contains("carries no exact version beside it");
+    }
+
+    @Test
+    void refusesThePinnedArtifactoryActionInTheReleasesProtectedPublishJob() throws IOException {
+        named(
+                "release.yml",
+                "permissions: {}\njobs:\n  publish:\n    permissions:\n      contents: write\n"
+                        + "    steps:\n      - uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@"
+                        + COMMIT
+                        + " # v0.5.3\n");
+
+        assertThat(check(directory))
+                .as("a pin grants no exception to the protected job")
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .as("the protected job still accepts only runner commands")
+                .contains(
+                        "job 'publish' writes and so may hold only runner commands; 'uses' is not one");
+    }
+
+    @Test
     void refusesATagAndSaysWhatToDoAboutIt() throws IOException {
         workflow("      - uses: actions/checkout@v7\n");
 
