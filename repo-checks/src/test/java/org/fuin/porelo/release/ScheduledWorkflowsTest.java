@@ -13,14 +13,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
  * A scheduled workflow runs on every forge that holds the repository, the host's among them; what
  * there speaks to GitHub alone fails there every day.
  */
-@Tag("documents")
 class ScheduledWorkflowsTest {
 
     private static final Path WORKFLOWS = Path.of("../.github/workflows");

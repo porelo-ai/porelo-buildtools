@@ -7,14 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
  * Holds the one digest {@code downloads.yml} cannot read from Java to the constant the leg checks
  * the package key against.
  */
-@Tag("documents")
 class PinnedKeyTest {
 
     private static final Pattern KEY =

@@ -27,7 +27,6 @@ import org.junit.jupiter.api.io.TempDir;
  * Tests for {@code .github/actions/porelo-fetch/wrapper-dist.sh}: the wrapper's distribution is a
  * pinned file, placed where the wrapper looks.
  */
-@Tag("documents")
 @Tag("integration")
 class WrapperDistTest {
 

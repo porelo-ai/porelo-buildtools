@@ -21,7 +21,6 @@ import org.junit.jupiter.api.io.TempDir;
  * The Build checks the commit messages of every push, so a direct push to {@code main} cannot pass
  * the rule around the pull request's check.
  */
-@Tag("documents")
 @Tag("integration")
 class WorkflowCommitsTest {
 

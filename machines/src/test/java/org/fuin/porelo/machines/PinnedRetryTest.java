@@ -20,7 +20,6 @@ import org.junit.jupiter.api.io.TempDir;
  * Tests for {@link PinnedRetry} and its shell twin {@code .github/actions/porelo-fetch/pinned.sh}:
  * one rule for every pinned download.
  */
-@Tag("documents")
 @Tag("integration")
 class PinnedRetryTest {
 

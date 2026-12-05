@@ -8,17 +8,13 @@ import java.nio.file.Path;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.xpath.XPathConstants;
 import javax.xml.xpath.XPathFactory;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
-import org.w3c.dom.Element;
-import org.w3c.dom.NodeList;
 
 /**
  * The unit tests run alone in {@code test} and the integration tests apart at {@code verify}, as
  * the parent pom configures Surefire for every module.
  */
-@Tag("documents")
 class TestRunsApartTest {
 
     private static Document pom() throws Exception {
@@ -55,29 +51,6 @@ class TestRunsApartTest {
         assertThat(text(pom, execution + "/configuration/groups")).isEqualTo("integration");
         assertThat(text(pom, execution + "/configuration/excludedGroups")).isEqualTo("none");
         assertThat(text(pom, "/project/properties/porelo.skipIntegration")).isEqualTo("false");
-    }
-
-    // Prevents the documents run from leaving out a document test that also starts a process.
-    @Test
-    void theDocumentsRunExcludesNothing() throws Exception {
-        final NodeList profiles =
-                (NodeList)
-                        XPathFactory.newInstance()
-                                .newXPath()
-                                .evaluate(
-                                        "/project/profiles/profile[id='documents']/properties",
-                                        pom(),
-                                        XPathConstants.NODESET);
-        assertThat(profiles.getLength()).isOne();
-        final Element properties = (Element) profiles.item(0);
-        assertThat(properties.getElementsByTagName("groups").item(0).getTextContent())
-                .isEqualTo("documents");
-        assertThat(
-                        properties
-                                .getElementsByTagName("porelo.excludedGroups")
-                                .item(0)
-                                .getTextContent())
-                .isEqualTo("none");
     }
 
     // Prevents a test that starts a real tool from hiding among the unit tests: each of these

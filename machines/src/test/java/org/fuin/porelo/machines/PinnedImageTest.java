@@ -25,7 +25,6 @@ import org.junit.jupiter.api.io.TempDir;
  * script's own choices: which source, how often, what it keeps. The load of an archive into podman
  * runs the real podman where it is installed, on a layout the test builds itself.
  */
-@Tag("documents")
 @Tag("integration")
 class PinnedImageTest {
 

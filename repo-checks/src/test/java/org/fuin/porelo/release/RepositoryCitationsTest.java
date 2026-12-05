@@ -9,7 +9,6 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-@Tag("documents")
 class RepositoryCitationsTest {
 
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -18,7 +17,6 @@ class RepositoryCitationsTest {
 
     @Tag("integration")
     @Test
-    @Tag("documents")
     void thisRepositoryCitesNoIssueThatGoesStale() {
         // check-citations is this repository's own, so this test is the check.
         assertThat(new CheckCitations(stream(out), stream(err)).check(Path.of("..")))

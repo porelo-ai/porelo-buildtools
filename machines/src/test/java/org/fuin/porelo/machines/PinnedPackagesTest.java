@@ -24,7 +24,6 @@ import org.junit.jupiter.api.io.TempDir;
  * files of /etc go under a folder of the test through {@code PORELO_PACKAGES_ROOT}, written by the
  * stand-in sudo as the script asks.
  */
-@Tag("documents")
 @Tag("integration")
 class PinnedPackagesTest {
 

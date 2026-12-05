@@ -3,14 +3,11 @@ package org.fuin.porelo.release;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-@Tag("documents")
 class RepositoryDownloadsTest {
 
     // Prevents this repository's own file from drifting from the form or from where its pins live.
-    @Tag("documents")
     @Test
     void readsThisRepositorysOwnFile() throws Stop {
         final Path root = Path.of("..");

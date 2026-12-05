@@ -43,9 +43,16 @@ jobs:
               uses: ./.github/actions/pinned-jdk
 
             # check-shared, check-citations, check-readmes, check-doc-site and check-providers are this repository's own,
-            # so the tests that run them against it are the check: the ones tagged documents.
+            # so the tests that run them against it are the check: the repo-checks module, which holds the tests that
+            # read this repository's own documents, workflows, settings and pins, its integration tests included, and
+            # the machines tests of the shared fetch scripts and the downloads key, which a change of '.github/' alone
+            # starts no Build for.
             - name: The documents
-              run: ./mvnw -B -s settings.xml -Pdocuments test
+              run: |
+                  ./mvnw -B -s settings.xml -pl repo-checks,machines -am install -DskipTests
+                  ./mvnw -B -s settings.xml -pl repo-checks verify
+                  ./mvnw -B -s settings.xml -pl machines verify \
+                      -Dtest='PinnedImageTest,PinnedKeyTest,PinnedPackagesTest,PinnedRetryTest,WrapperDistTest'
 
             - name: Every step pinned to a commit
               run: |

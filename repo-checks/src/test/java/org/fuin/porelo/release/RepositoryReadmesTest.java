@@ -6,10 +6,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-@Tag("documents")
 class RepositoryReadmesTest {
 
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -17,7 +15,6 @@ class RepositoryReadmesTest {
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
 
     @Test
-    @Tag("documents")
     void everyModuleOfThisRepositoryHasAReadmeLinkingItsSubmodules() {
         // check-readmes is this repository's own, so this test is the check.
         assertThat(

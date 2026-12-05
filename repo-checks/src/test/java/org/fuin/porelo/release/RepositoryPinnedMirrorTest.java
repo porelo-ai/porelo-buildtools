@@ -11,10 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-@Tag("documents")
 class RepositoryPinnedMirrorTest {
 
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -22,7 +20,6 @@ class RepositoryPinnedMirrorTest {
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
 
     // Prevents a pin the mirror never gets because its file was not read.
-    @Tag("documents")
     @Test
     void readsEveryPinThisRepositoryHolds() throws Stop, IOException {
         final List<PinnedMirror.Pin> pins = PinnedMirror.pins(Path.of(".."));
@@ -79,7 +76,6 @@ class RepositoryPinnedMirrorTest {
 
     // Prevents a task image of the machine snapshots from being left out of the mirror: the pom
     // holds their digests, which downloads.yml cannot name.
-    @Tag("documents")
     @Test
     void collectsTheImagesTheMachinesPomPinsBesideTheFiles() throws Stop {
         final Pom machines = Pom.read(Path.of("..", "machines", "pom.xml"));
@@ -106,7 +102,6 @@ class RepositoryPinnedMirrorTest {
     }
 
     // Prevents the command from fetching anything when it could not upload it.
-    @Tag("documents")
     @Test
     void needsArtifactorysAddressAndTokenBeforeFetchingAnything() {
         final int code =

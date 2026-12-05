@@ -2,7 +2,7 @@
 name: Build
 
 # A push that only touches documentation builds nothing; the documents are checked locally before every
-# hand-over and by the Shared rules check once a day.
+# hand-over and by the Shared rules check on every pull request and once a day.
 on:
     # One Build per commit: main by its push, a task's branch by its pull request.
     push:

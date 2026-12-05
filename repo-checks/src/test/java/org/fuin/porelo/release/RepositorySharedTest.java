@@ -11,10 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-@Tag("documents")
 class RepositorySharedTest {
 
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -24,13 +22,11 @@ class RepositorySharedTest {
     private static final Path PINNED = CheckShared.FETCH.resolve("pinned.sh");
 
     @Test
-    @Tag("documents")
     void thisRepositorysOwnRulesCarryTheirTrueHash() {
         assertThat(check(Path.of("../AGENTS.md"))).as(stderr()).isEqualTo(0);
     }
 
     @Test
-    @Tag("documents")
     void theSharedFolderHoldsExactlyTheFilesChecked() throws IOException {
         final Path folder = Path.of("..").resolve(CheckShared.FETCH);
         try (java.util.stream.Stream<Path> held = Files.walk(folder)) {
@@ -46,7 +42,6 @@ class RepositorySharedTest {
     }
 
     @Test
-    @Tag("documents")
     void thisRepositorysOwnPinnedShellIsTheOneTheReleaseCarries() throws IOException {
         assertThat(sharedPinned())
                 .as("the release carries the pinned.sh porelo-buildtools' own action runs")
@@ -60,13 +55,11 @@ class RepositorySharedTest {
     }
 
     @Test
-    @Tag("documents")
     void thisRepositorysOwnEditorconfigIsTheSharedOne() {
         assertThat(check(Path.of("../.editorconfig"))).as(stderr()).isEqualTo(0);
     }
 
     @Test
-    @Tag("documents")
     void thisRepositorysOwnSkillsAreTheSharedOnes() {
         assertThat(check(List.of(Path.of("../AGENTS.md")), Path.of("..")))
                 .as(stderr())

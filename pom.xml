@@ -315,16 +315,4 @@
 
     </dependencies>
 
-    <profiles>
-        <profile>
-            <!-- A change to documents: only the tests that read them, tagged so. -->
-            <id>documents</id>
-            <properties>
-                <groups>documents</groups>
-                <porelo.excludedGroups>none</porelo.excludedGroups>
-                <porelo.skipIntegration>true</porelo.skipIntegration>
-            </properties>
-        </profile>
-    </profiles>
-
 </project>

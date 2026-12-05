@@ -21,7 +21,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 /** Guards the registry selection shared by both forges' workflows. */
-@Tag("documents")
 class WorkflowRegistryTest {
 
     private static final Path WORKFLOWS = Path.of("../.github/workflows");

@@ -7,12 +7,10 @@ import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.xpath.XPath;
 import javax.xml.xpath.XPathFactory;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 
 /** Guards snapshot resolution before Maven can resolve the parent. */
-@Tag("documents")
 class RegistrySettingsTest {
 
     // Prevents a private forge build from failing to authenticate while resolving its parent.
