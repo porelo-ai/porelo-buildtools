@@ -1,0 +1,198 @@
+package org.fuin.porelo.release;
+
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** The commands that check a repository, with the arguments each takes. */
+final class RepositoryChecks {
+
+    private RepositoryChecks() {
+        throw new UnsupportedOperationException("Utility class");
+    }
+
+    /** Checks one root. */
+    @FunctionalInterface
+    interface RootCheck {
+
+        /**
+         * Checks.
+         *
+         * @param call what the check talks to
+         * @param root the root to check
+         * @return the exit code
+         */
+        int check(Invocation call, Path root);
+    }
+
+    /**
+     * A command whose one argument is the root to check, which may be left out.
+     *
+     * @param usage what is said when there are more arguments than that
+     * @param fallback the root when none is given
+     * @param refusesOption whether a single argument that is an option is no root either
+     * @param check what checks a root
+     * @return the command
+     */
+    static Command root(String usage, String fallback, boolean refusesOption, RootCheck check) {
+        return (rest, call) -> {
+            if (rest.size() > 1
+                    || (refusesOption && rest.size() == 1 && rest.getFirst().startsWith("--"))) {
+                return Usage.print(call.err(), usage);
+            }
+            return check.check(call, Path.of(rest.isEmpty() ? fallback : rest.getFirst()));
+        };
+    }
+
+    static int checkShared(List<String> rest, Invocation call) {
+        final Options options = Options.parse(rest, Set.of(), Set.of());
+        if (options == null) {
+            return Usage.print(call.err(), "check-shared [FILES|DIRECTORIES]");
+        }
+        return new CheckShared(call.out(), call.err())
+                .check(
+                        (options.positional().isEmpty()
+                                        ? List.of("AGENTS.md")
+                                        : options.positional())
+                                .stream().map(Path::of).toList());
+    }
+
+    static int checkCommits(List<String> rest, Invocation call) {
+        final PrintStream err = call.err();
+        final Options options = Options.parse(rest, Set.of(), Set.of("--outside", "--event"));
+        final boolean event = options != null && options.flag("--event");
+        if (options == null
+                || (event
+                        ? !options.positional().isEmpty() || options.flag("--outside")
+                        : options.positional().size() != 1)) {
+            return Usage.print(err, "check-commits RANGE [--outside] | check-commits --event");
+        }
+        // git is read where the command runs: a repository's root.
+        final CheckCommits check =
+                new CheckCommits(call.out(), err, CheckCommits.Git.in(Path.of("."), Map.of()));
+        if (!event) {
+            return check.check(options.positional().getFirst(), options.flag("--outside"));
+        }
+        return check.checkEvent(call.env());
+    }
+
+    static int checkPushes(List<String> rest, Invocation call) {
+        final PrintStream out = call.out();
+        final PrintStream err = call.err();
+        final Options options = Options.parse(rest, Set.of("--since"), Set.of());
+        final String since = options == null ? null : options.value("--since");
+        if (options == null
+                || !options.positional().isEmpty()
+                || since == null
+                || !since.matches("[1-9][0-9]{0,3}")) {
+            return Usage.print(err, "check-pushes --since HOURS");
+        }
+        // The pushes' commits are read where the command runs: a repository's root that holds them.
+        final Path here = Path.of(".");
+        return new CheckPushes(
+                        out,
+                        err,
+                        call.web(),
+                        call.env(),
+                        java.time.Clock.systemUTC(),
+                        range ->
+                                new CheckCommits(out, err, CheckCommits.Git.in(here, Map.of()))
+                                        .check(range, false))
+                .check(java.time.Duration.ofHours(Integer.parseInt(since)));
+    }
+
+    static int checkReleases(List<String> rest, Invocation call) {
+        final List<String> required = new java.util.ArrayList<>();
+        String file = null;
+        for (int at = 0; at < rest.size(); at++) {
+            if ("--requires".equals(rest.get(at))
+                    && at + 1 < rest.size()
+                    && rest.get(at + 1).matches("[^:\\s]+:[^:\\s]+")) {
+                required.add(rest.get(++at));
+            } else if (file == null && !rest.get(at).startsWith("--")) {
+                file = rest.get(at);
+            } else {
+                file = null;
+                break;
+            }
+        }
+        if (file == null) {
+            return Usage.print(
+                    call.err(), "check-releases EFFECTIVE-POM [--requires GROUP:ARTIFACT]...");
+        }
+        return new CheckReleases(call.out(), call.err()).check(Path.of(file), required);
+    }
+
+    static int checkDocSite(List<String> rest, Invocation call) {
+        return rest.size() > 2
+                ? Usage.print(
+                        call.err(),
+                        "check-doc-site [DOC DIRECTORY, default doc] [MKDOCS FILE, default mkdocs.yml]")
+                : new CheckDocSite(call.out(), call.err())
+                        .check(
+                                Path.of(rest.isEmpty() ? "doc" : rest.getFirst()),
+                                Path.of(rest.size() < 2 ? "mkdocs.yml" : rest.get(1)));
+    }
+
+    static int checkDeploy(List<String> rest, Invocation call) {
+        return rest.size() != 1
+                ? Usage.print(call.err(), "check-deploy DEPLOY-LOG")
+                : new CheckDeploy(call.out(), call.err()).check(Path.of(rest.getFirst()));
+    }
+
+    static int checkLinkage(List<String> rest, PrintStream out, PrintStream err) {
+        return checkLinkage(rest, out, err, CheckLinkage.ElfReader.READELF);
+    }
+
+    static int checkPackageVersion(
+            List<String> rest,
+            PrintStream out,
+            PrintStream err,
+            CheckPackageVersion.PackageMetadata metadata) {
+        return rest.size() != 4
+                ? Usage.print(err, "check-package-version NAME PROJECT-VERSION RUN DIRECTORY")
+                : new CheckPackageVersion(out, err, metadata)
+                        .check(rest.get(0), rest.get(1), rest.get(2), Path.of(rest.get(3)));
+    }
+
+    static int checkLinkage(
+            List<String> rest, PrintStream out, PrintStream err, CheckLinkage.ElfReader reader) {
+        final java.util.Map<String, CheckLinkage.Declared> declared =
+                new java.util.LinkedHashMap<>();
+        final java.util.Map<String, String> ceilings = new java.util.LinkedHashMap<>();
+        final List<Path> binaries = new java.util.ArrayList<>();
+        boolean wrong = false;
+        boolean declaredOnly = false;
+        for (int at = 0; at < rest.size() && !wrong; at++) {
+            final String argument = rest.get(at);
+            if ("--declared-only".equals(argument)) {
+                declaredOnly = true;
+            } else if ("--declare".equals(argument) && at + 1 < rest.size()) {
+                final java.util.Map.Entry<String, CheckLinkage.Declared> one =
+                        CheckLinkage.declared(rest.get(++at));
+                wrong = one == null;
+                if (one != null) {
+                    declared.put(one.getKey(), one.getValue());
+                }
+            } else if ("--ceiling".equals(argument)
+                    && at + 1 < rest.size()
+                    && rest.get(at + 1).matches("[A-Z]+=[0-9]+(\\.[0-9]+)*")) {
+                final String[] ceiling = rest.get(++at).split("=", 2);
+                ceilings.put(ceiling[0], ceiling[1]);
+            } else if (!argument.startsWith("--")) {
+                binaries.add(Path.of(argument));
+            } else {
+                wrong = true;
+            }
+        }
+        if (wrong || declared.isEmpty() || binaries.isEmpty()) {
+            return Usage.print(
+                    err,
+                    "check-linkage [--declared-only] --declare LIBRARY=PREFIX:FLOOR..."
+                            + " [--ceiling PREFIX=VERSION]... BINARY...");
+        }
+        return new CheckLinkage(out, err, reader).check(binaries, declared, ceilings, declaredOnly);
+    }
+}

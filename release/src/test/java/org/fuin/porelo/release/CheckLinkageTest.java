@@ -98,7 +98,7 @@ class CheckLinkageTest {
     void readsDeclaredOnlyFromTheCommandLine() throws Exception {
         final java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
         final int usage =
-                Main.checkLinkage(
+                RepositoryChecks.checkLinkage(
                         java.util.List.of("--declared-only", "--declare", "libc.so.6=GLIBC:2.34"),
                         new java.io.PrintStream(new java.io.ByteArrayOutputStream()),
                         new java.io.PrintStream(err));
@@ -165,7 +165,7 @@ class CheckLinkageTest {
         final List<Path> read = new ArrayList<>();
 
         int main(Map<String, String> readelf, String... arguments) {
-            return Main.checkLinkage(
+            return RepositoryChecks.checkLinkage(
                     List.of(arguments),
                     new PrintStream(out),
                     new PrintStream(err),

@@ -290,7 +290,7 @@ class CheckReleasesTest {
     @Test
     void isACommandOfTheToolWithItsUsage() throws IOException {
         final Path file = Files.writeString(directory.resolve("effective-pom.xml"), RELEASES);
-        assertThat(Main.COMMANDS).contains("check-releases");
+        assertThat(Commands.NAMES).contains("check-releases");
         assertThat(
                         Main.run(
                                 new String[] {

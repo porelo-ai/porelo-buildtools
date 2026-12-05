@@ -441,7 +441,7 @@ class ArtifactoryCommandTest {
         final PrintStream stream = new PrintStream(said, true, StandardCharsets.UTF_8);
 
         final var client =
-                Main.artifactoryOf(
+                ArtifactoryRegistryCommands.artifactoryOf(
                         "artifactory", Map.of("JF_URL", url, "JF_ACCESS_TOKEN", TOKEN), stream);
 
         assertThat(client).as("no client for " + url).isNull();

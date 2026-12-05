@@ -108,7 +108,7 @@ class CheckPackageVersionTest {
         }
 
         int main(String... arguments) {
-            return Main.checkPackageVersion(
+            return RepositoryChecks.checkPackageVersion(
                     List.of(arguments), new PrintStream(out), new PrintStream(err), this);
         }
     }
