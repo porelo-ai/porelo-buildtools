@@ -195,8 +195,18 @@ Inputs, each defaulting to what porelo-buildtools' own Build does:
 
 The action has no `maven-cache-key` output and writes no `maven-cache-restored` marker: it exports
 `PORELO_MAVEN_CACHE_KEY` and `PORELO_MAVEN_CACHE_SINCE`, which `maven-cache-keep` reads. A repository that switches to it
-uses `pinned-jdk` plus `maven-cache-keep` with `job-status: ${{ job.status }}` as the job's last step, in place of its
-`maven-cache-save`.
+uses `pinned-jdk` plus `maven-cache-keep` as the job's last step, in place of its `maven-cache-save`:
+
+```yaml
+- if: always()
+  uses: porelo-ai/porelo-buildtools/.github/actions/maven-cache-keep@<40-digit-commit> # vX.Y.Z
+  with:
+      job-status: ${{ job.status }}
+```
+
+`job-status` is always `${{ job.status }}`; a value that is no status of a job stops the step with exit 1. The Maven
+Wrapper's folder is kept by `pinned-jdk`, so a consumer whose `maven-cache-save` also saved the Maven Wrapper needs nothing
+more.
 
 The outputs `maven`, `wrapper`, `shfmt` and `graalvm` name the cache entries the job restored or saved, for the job that
 prunes; the Maven repository is saved by the `maven-cache-keep` action as the job's last step.

@@ -1,0 +1,2 @@
+title: "The action `.github/actions/maven-cache-keep` keeps every Porelo repository's Maven cache through `maven-cache-keep.sh`, which `MavenCacheKeepTest` holds: a job names the action by a pinned `uses: porelo-ai/porelo-buildtools/.github/actions/maven-cache-keep@<40-digit-commit> # vX.Y.Z` with `job-status: ${{ job.status }}`, a status that is no job status or a start time that is no number is refused with exit 1, and the repository's own modules and every version directory the job did not read are dropped before the save."
+type: added

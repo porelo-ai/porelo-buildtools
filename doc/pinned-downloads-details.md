@@ -29,6 +29,7 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
   job read no file. `pinned-jdk` marks each restored file unread, and the runner records the first read.
 - A directory is kept whole, since Maven only asks whether a jar exists.
 - A runner that records no reads, as a probe file shows, keeps the repository whole and says so.
+- The steps are in `maven-cache-keep.sh`, which `MavenCacheKeepTest` holds.
 
 ### The other caches
 
