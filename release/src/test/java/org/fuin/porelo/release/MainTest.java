@@ -179,7 +179,8 @@ class MainTest {
         assertThat(stderr()).contains("3d or 72h");
         assertThat(asked).isEmpty();
         // Asked of the pin's own upstream.
-        assertThat(run("upstream-version", "--pom", pom, "--pin", "fd")).isEqualTo(2);
+        assertThat(run("upstream-version", "--pom", pom, "--pin", "fd", "--min-age", "3d"))
+                .isEqualTo(2);
         assertThat(asked)
                 .containsExactly(URI.create("https://api.github.com/repos/fd/releases/latest"));
         assertThat(run("update", "11.0.0", "--pin=fd", "--dry-run", "--pom", pom)).isEqualTo(0);
@@ -267,6 +268,40 @@ class MainTest {
     private String built() throws IOException {
         return Files.writeString(directory.resolve("built.json"), CompareBillsTest.bill())
                 .toString();
+    }
+
+    // The command reads a repository's settings and pom and answers by exit code.
+    @Test
+    void checksUpstreamSnapshotsByExitCode() throws IOException {
+        final String settings =
+                """
+                <settings><servers><server><id>porelo-forge</id></server>
+                <server><id>central-sonatype</id></server></servers><profiles>
+                <profile><id>forge</id><repositories><repository><id>porelo-forge</id>
+                <url>${env.MAVEN_SNAPSHOTS_URL}</url></repository></repositories>
+                <pluginRepositories><pluginRepository><id>porelo-forge</id>
+                <url>${env.MAVEN_SNAPSHOTS_URL}</url></pluginRepository></pluginRepositories></profile>
+                <profile><id>upstream</id><repositories><repository><id>porelo-upstream-snapshots</id>
+                <url>${env.MAVEN_UPSTREAM_SNAPSHOTS_URL}</url></repository></repositories>
+                <pluginRepositories><pluginRepository><id>porelo-upstream-snapshots</id>
+                <url>${env.MAVEN_UPSTREAM_SNAPSHOTS_URL}</url></pluginRepository></pluginRepositories>
+                </profile>
+                <profile><id>standard</id><repositories><repository><id>central</id>
+                <url>https://example.org/</url></repository></repositories></profile>
+                </profiles></settings>
+                """;
+        final Path root = Files.createDirectories(directory.resolve("repository"));
+        assertThat(run("check-upstream-snapshots", root.toString())).isEqualTo(2);
+        Files.writeString(root.resolve("settings.xml"), settings);
+        Files.writeString(root.resolve("pom.xml"), "<project/>");
+        assertThat(run("check-upstream-snapshots", root.toString())).isEqualTo(0);
+        Files.writeString(
+                root.resolve("pom.xml"),
+                "<project><repositories><repository><id>any</id></repository></repositories>"
+                        + "</project>");
+        assertThat(run("check-upstream-snapshots", root.toString())).isEqualTo(1);
+        assertThat(run("check-upstream-snapshots", "a", "b")).isEqualTo(2);
+        assertThat(stderr()).contains("check-upstream-snapshots [REPOSITORY ROOT, default .]");
     }
 
     private int run(String... args) {

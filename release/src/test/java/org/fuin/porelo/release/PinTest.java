@@ -740,8 +740,12 @@ class PinTest {
     // --- running
 
     private int ask(String pin, Web web, @Nullable String minAge) {
-        return new UpstreamVersion(stream(out), stream(err), web, Map.of(), NOW)
-                .answer(directory.resolve("pom.xml"), null, null, pin, minAge);
+        final UpstreamVersion asked =
+                new UpstreamVersion(stream(out), stream(err), web, Map.of(), NOW);
+        // A pin asked about with no age takes a release of any age, as the older tests below do.
+        return minAge == null
+                ? asked.answer(directory.resolve("pom.xml"), null, null, pin)
+                : asked.answer(directory.resolve("pom.xml"), null, null, pin, minAge);
     }
 
     private int move(String pin, String version, Web web) {

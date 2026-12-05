@@ -39,9 +39,8 @@ public final class Age {
         }
         final long amount = Long.parseLong(matcher.group(1));
         if (amount == 0) {
-            // Zero is "take it the moment it appears", which is what leaving the bound out already
-            // says.
-            throw Stop.refused("an age of '" + text + "' waits for nothing; leave it out instead");
+            // Zero is "take it the moment it appears", which no caller may ask for.
+            throw Stop.refused("an age of '" + text + "' waits for nothing; write a positive one");
         }
         return "d".equals(matcher.group(2)) ? Duration.ofDays(amount) : Duration.ofHours(amount);
     }

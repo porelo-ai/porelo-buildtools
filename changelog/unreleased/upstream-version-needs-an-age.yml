@@ -1,0 +1,2 @@
+title: "`porelo-release upstream-version` refuses, with exit code 1, when neither `--min-age` nor the pom's `porelo.release.min-age` gives an age and no version is named by hand, saying how to give one, instead of taking a release the hour it appears; an age of zero is refused with the advice to write a positive one."
+type: changed

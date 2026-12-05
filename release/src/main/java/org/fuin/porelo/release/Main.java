@@ -46,6 +46,7 @@ public final class Main {
                     "check-package-version",
                     "third-party-notices",
                     "check-snapshot-filter",
+                    "check-upstream-snapshots",
                     "prune-snapshots",
                     "prune-folders",
                     "artifactory",
@@ -328,6 +329,11 @@ public final class Main {
                     rest.size() > 1
                             ? usage(err, "check-snapshot-filter [REPOSITORY ROOT, default .]")
                             : new CheckSnapshotFilter(out, err)
+                                    .check(Path.of(rest.isEmpty() ? "." : rest.getFirst()));
+            case "check-upstream-snapshots" ->
+                    rest.size() > 1
+                            ? usage(err, "check-upstream-snapshots [REPOSITORY ROOT, default .]")
+                            : new CheckUpstreamSnapshots(out, err)
                                     .check(Path.of(rest.isEmpty() ? "." : rest.getFirst()));
             case "check-package-version" ->
                     checkPackageVersion(rest, out, err, CheckPackageVersion.PackageMetadata.TOOLS);

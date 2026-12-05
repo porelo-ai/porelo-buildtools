@@ -7,7 +7,7 @@ Every command of the build tools in detail: what it reads, what it refuses and w
 | Artifact | Commands |
 |---|---|
 | `porelo-machines` | `sweep`, `snapshot`, `acceptance`, `lease`, `jdk`, `musl` |
-| `porelo-release` | `check-actions`, `check-workflows`, `check-shared`, `check-citations`, `check-commits`, `check-doc-site`, `check-readmes`, `check-releases`, `check-deploy`, `check-linkage`, `check-package-version`, `third-party-notices`, `prune-snapshots`, `prune-folders`, `pinned-mirror`, `check-fetches`, `check-pin`, `check-providers`, `add-fetched-cli`, `compare-bills`, `update`, … |
+| `porelo-release` | `check-actions`, `check-workflows`, `check-shared`, `check-citations`, `check-commits`, `check-doc-site`, `check-readmes`, `check-releases`, `check-deploy`, `check-linkage`, `check-snapshot-filter`, `check-upstream-snapshots`, `check-package-version`, `third-party-notices`, `prune-snapshots`, `prune-folders`, `pinned-mirror`, `check-fetches`, `check-pin`, `check-providers`, `add-fetched-cli`, `compare-bills`, `update`, … |
 | `porelo-json` | none: the JSON reader and writer `porelo-release` and `porelo-machines` share, and `porelo`'s `dist/package-check` reads |
 
 See [test machines](machines.md) for requests by kind, credentials, and cleanup.
@@ -40,6 +40,8 @@ Checks:
 - that every commit message of a range keeps the shared rule (`check-commits`);
 - that a release builds and packages with no snapshot (`check-releases`);
 - that a repository asks Sonatype only about the snapshot groups it lists (`check-snapshot-filter`);
+- that an agent repository's forge credential goes to the forge's registry alone and its snapshots are read only in
+  their three profiles (`check-upstream-snapshots`);
 - that a deploy dry run went through the publishing plugin in every module and sent nothing off the machine
   (`check-deploy`);
 - that native binaries need no newer C library or zlib than their packages declare (`check-linkage`);
@@ -336,6 +338,42 @@ brought in.
 Every repository that reads Sonatype's snapshots holds this shape and runs `check-snapshot-filter .` in its Build,
 beside its other checks, as porelo-message-matrix and porelo-message-sluice do. Its one listed group is
 `org.fuin.porelo`, which holds porelo-parent, these tools and Porelo's own artifacts.
+
+## What `check-upstream-snapshots` reads
+
+```
+porelo-release check-upstream-snapshots [REPOSITORY ROOT, default .]
+```
+
+On a forge whose registry holds only its organization's packages, an agent repository reads other snapshots from a
+second, anonymous repository the forge names, which never gets the forge's token. Maven sends a server's credential to
+every repository and mirror of the same id, wherever its URL points. The check reads only the `settings.xml` and the
+`pom.xml` in the root, not the poms of modules, and refuses:
+
+- a `settings.xml` that gives credentials for any server but `central-sonatype` and `porelo-forge`, or for fewer;
+- anything but exactly one `repository` and exactly one `pluginRepository` of id `porelo-forge`, each at
+  `${env.MAVEN_SNAPSHOTS_URL}`;
+- anything but exactly one `repository` and exactly one `pluginRepository` of id `porelo-upstream-snapshots`, each at
+  `${env.MAVEN_UPSTREAM_SNAPSHOTS_URL}`;
+- a repository or plugin repository of a server's id, other than the forge's at the forge's address, since it would be
+  sent that credential;
+- a mirror in `settings.xml`, which takes over a repository's id and address;
+- an `id` of a server, repository, plugin repository or mirror in `settings.xml`, or of a deploy target in the pom,
+  that holds `${`, since Maven interpolates it and it could name any server;
+- a repository or plugin repository in `pom.xml`, in a profile or not, which no profile of `settings.xml` turns off;
+- a `repository` or `snapshotRepository` under the pom's `distributionManagement` whose id is a server's, unless it is
+  `porelo-forge` at `${env.MAVEN_SNAPSHOTS_URL}`: a deploy sends the credential too;
+- snapshots read in any set of profiles but exactly `forge`, `standard` and `upstream`, so that a release is never
+  built against a snapshot nobody released. A repository whose own `snapshots` says `enabled` false reads none.
+
+Each refusal names the file and the rule, and the exit code is 1. A missing, unreadable or malformed `settings.xml` or
+`pom.xml`, or one with a document type, is 2: the check could not answer.
+
+## What `upstream-version` needs
+
+It needs an age: `--min-age`, or `porelo.release.min-age` in the pom. With neither, and no version named by hand, it
+refuses with exit code 1 and says how to give one. It sets no floor of its own: any positive age is taken, so the
+three days the agent repositories write are theirs, not the tool's.
 
 ## What `check-releases` reads
 

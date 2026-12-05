@@ -99,3 +99,7 @@ newer releases exist that are younger; prereleases stay out, and a release publi
 counts as standing. Taking only the newest, and waiting while it is too young, never moved a pin for an upstream that
 releases several times a day. Where a source lists no history, a pointer or an image tag, the newest is taken once it
 is old enough, and none otherwise.
+
+A tool that picks an upstream version with no age given, by `--min-age` or by the pom's
+`porelo.release.min-age`, refuses with exit code 1 instead of taking a release the hour it appears; a version named by
+hand waits for nothing and needs none.

@@ -29,7 +29,7 @@ class AgeTest {
     void refusesAZeroBoundWhichWaitsForNothing() {
         assertThatThrownBy(() -> Age.bound("0d"))
                 .isInstanceOf(Stop.class)
-                .hasMessageContaining("leave it out");
+                .hasMessageContaining("positive one");
     }
 
     @Test

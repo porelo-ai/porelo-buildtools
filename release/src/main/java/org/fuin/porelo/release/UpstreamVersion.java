@@ -74,8 +74,22 @@ public final class UpstreamVersion {
      * @param named a version a person named, answered as if upstream offered it, or null
      * @return {@link #ANSWERED} or {@link Stop#UNANSWERED}
      */
-    public int answer(Path pom, @Nullable String channel, @Nullable String named) {
-        return answer(pom, channel, named, null, null);
+    int answer(Path pom, @Nullable String channel, @Nullable String named) {
+        return answer(pom, channel, named, null, null, false);
+    }
+
+    /**
+     * Answers for a pin beside the agent's CLI, taking a release of any age.
+     *
+     * @param pom the module's pom
+     * @param channel the channel or dist-tag named on the command line, or null for the pom's
+     * @param named a version a person named, answered as if upstream offered it, or null
+     * @param pin a pin beside the CLI, as {@code porelo.release.pin.<name>} declares it, or null
+     *     for the CLI
+     * @return {@link #ANSWERED} or {@link Stop#UNANSWERED}
+     */
+    int answer(Path pom, @Nullable String channel, @Nullable String named, @Nullable String pin) {
+        return answer(pom, channel, named, pin, null, false);
     }
 
     /**
@@ -85,7 +99,10 @@ public final class UpstreamVersion {
      * where newer, younger ones exist: it says {@code upstream=} that one and {@code newest=} the
      * newer one. When none newer than the pin is old enough, the answer is {@code update=no} with a
      * {@code waiting=} line saying when the newest becomes old enough. A version a person named is
-     * theirs to judge and waits for nothing.
+     * theirs to judge and waits for nothing, so it needs no age.
+     *
+     * <p>With no age from the caller or the pom, and no version named, it refuses, so a release is
+     * never taken the hour it appears by an age nobody wrote down.
      *
      * @param pom the module's pom
      * @param channel the channel or dist-tag named on the command line, or null for the pom's
@@ -93,8 +110,9 @@ public final class UpstreamVersion {
      * @param pin a pin beside the CLI, as {@code porelo.release.pin.<name>} declares it, or null
      *     for the CLI
      * @param minAge how old a release has to be, {@code 3d} or {@code 72h}, or null for the pom's
-     *     {@code porelo.release.min-age}, or any age when neither says
-     * @return {@link #ANSWERED} or {@link Stop#UNANSWERED}
+     *     {@code porelo.release.min-age}
+     * @return {@link #ANSWERED}, {@link Stop#REFUSED} when no age is given anywhere, or {@link
+     *     Stop#UNANSWERED}
      */
     public int answer(
             Path pom,
@@ -102,6 +120,16 @@ public final class UpstreamVersion {
             @Nullable String named,
             @Nullable String pin,
             @Nullable String minAge) {
+        return answer(pom, channel, named, pin, minAge, true);
+    }
+
+    private int answer(
+            Path pom,
+            @Nullable String channel,
+            @Nullable String named,
+            @Nullable String pin,
+            @Nullable String minAge,
+            boolean ageRequired) {
         final Map<String, String> answer = new LinkedHashMap<>();
         try {
             final Pom read = Pom.read(pom);
@@ -110,6 +138,15 @@ public final class UpstreamVersion {
             // bound".
             final String bound =
                     minAge != null ? minAge : read.optional(Release.PREFIX + "min-age");
+            if (bound == null && named == null && ageRequired) {
+                err.println(
+                        "no minimum age for a release: give --min-age (3d or 72h) or set "
+                                + Release.PREFIX
+                                + "min-age in "
+                                + pom
+                                + ", so that no release is taken the hour it appears");
+                return Stop.REFUSED;
+            }
             final Duration age = bound == null ? null : Age.bound(bound);
             final String have = tracked.pinned();
             final String followed = channel != null ? channel : tracked.channel();

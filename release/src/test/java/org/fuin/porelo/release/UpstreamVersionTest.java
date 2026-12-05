@@ -278,6 +278,36 @@ class UpstreamVersionTest {
                 .doesNotContain("waiting=");
     }
 
+    // Prevents a release being taken the hour it appears because nobody wrote an age down.
+    @Test
+    void refusesWhenNeitherTheCommandLineNorThePomGivesAnAge() {
+        final AgentRepository claude =
+                AgentRepository.claude(directory, "2.1.236", "1.0.0-SNAPSHOT");
+
+        assertThat(aged(claude, FakeWeb.untouchable(), null)).as(report()).isEqualTo(Stop.REFUSED);
+        assertThat(stdout()).isEmpty();
+        assertThat(stderr())
+                .contains("no minimum age")
+                .contains("--min-age")
+                .contains("porelo.release.min-age");
+    }
+
+    @Test
+    void aVersionNamedByHandNeedsNoAge() {
+        final AgentRepository claude =
+                AgentRepository.claude(directory, "2.1.236", "1.0.0-SNAPSHOT");
+
+        assertThat(
+                        new UpstreamVersion(
+                                        new PrintStream(out, true, StandardCharsets.UTF_8),
+                                        new PrintStream(err, true, StandardCharsets.UTF_8),
+                                        FakeWeb.untouchable(),
+                                        env)
+                                .answer(claude.pom(), null, "2.1.267", null, null))
+                .as(report())
+                .isEqualTo(0);
+    }
+
     @Test
     void thePomsAgeAppliesWhenTheCommandLineNamesNone() {
         final AgentRepository claude =
