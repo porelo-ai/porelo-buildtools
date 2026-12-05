@@ -35,7 +35,13 @@ runs:
               fi
               # This repository's own modules, at the version its root pom names, which every build installs anew;
               # porelo-parent and the porelo libraries of other versions stay.
-              version=$(sed -n '/<\/parent>/,$ s:^ *<version>\([^<]*\)</version>.*:\1:p' pom.xml | head -1)
+              version=
+              for pom in pom.xml build/pom.xml; do
+                  if [ -f "$pom" ]; then
+                      version=$(sed -n '/<\/parent>/,$ s:^ *<version>\([^<]*\)</version>.*:\1:p' "$pom" | head -1) || version=
+                      break
+                  fi
+              done
               if [[ $version =~ ^[A-Za-z0-9._-]+$ ]]; then
                   find "$repository/org/fuin/porelo" -mindepth 2 -maxdepth 2 -type d -name "$version" \
                       -exec rm -rf {} + 2>/dev/null || true

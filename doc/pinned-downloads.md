@@ -53,7 +53,7 @@ commit and write its exact version beside it, replacing both placeholders:
 
 ```yaml
 - id: artifactory
-  uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@<40-digit-commit> # v0.x.y
+  uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@<40-digit-commit> # vX.Y.Z
 - name: Upload a package
   env:
       JF_URL: ${{ vars.JF_URL }}
@@ -162,33 +162,44 @@ Without it, a download goes without the token.
 You want the job not to be stopped while a download is still being tried again. Give a job that fetches something
 pinned `timeout-minutes` of at least its usual time plus 15.
 
-## Move a repository's `pinned-jdk` action
+## Use the pinned JDK in a job
 
-You want your repository's copy of the `pinned-jdk` action to cache the GraalVM and retry by the one rule. Each
-repository holds its own copy of the action; there is no single source.
+You want a job to compile with the GraalVM porelo-machines pins, and Spotless to find the pinned shfmt, without a copy
+of the action in your repository. Pin the action to the release's forty-digit commit and write its exact version beside
+it, replacing both placeholders. On a host's Forgejo the same line resolves from github.com:
 
-1. Wait until the repository builds against a porelo-buildtools 0.5.2-SNAPSHOT that holds `--cache` and
-   `--print-sha256`. With porelo-parent 0.2.2-SNAPSHOT, that is after the buildtools snapshot with this change is
-   published.
-2. Copy the folder `.github/actions/porelo-fetch` whole and unchanged from porelo-buildtools, and remove the
-   `pinned.sh` beside the action. `check-shared` refuses a folder that differs, misses a file or holds another one.
-3. Take the steps in `.github/actions/pinned-jdk/steps-for-build-pom.yml`, which replace the one installing the
-   GraalVM in a repository that takes the tools from `build/pom.xml`. Put them into the action's `steps:`, indented as
-   its other steps.
-4. Adjust them as below.
+```yaml
+- uses: actions/checkout@<40-digit-commit> # vX.Y.Z
+- id: jdk
+  uses: porelo-ai/porelo-buildtools/.github/actions/pinned-jdk@<40-digit-commit> # vX.Y.Z
+  with:
+      bootstrap: ci-tools
+```
 
-What to adjust:
+The action sets `JAVA_HOME` and puts the pinned shfmt on the `PATH` for the job's later steps. It needs the repository
+checked out first, and finds `porelo-fetch` beside itself, so a repository copies no folder for it. Give the job
+`timeout-minutes` of its usual time plus 15, for the rule's waiting.
 
-- **The class path line** in the steps is porelo-host's. Keep your repository's own class path line exactly as it is,
-  with its `-s settings.xml` where it has one, so its snapshots still resolve, and change only the rest.
-- **A line that captures a command's output**, such as the digest, says `::error::` when the command fails: `set -e`
-  alone ends the step at the assignment without a word. A command run through Maven with `-q` writes even its
-  `[ERROR]` lines to standard output, so the captured text is printed too.
-- **The token:** each step that downloads sets `PORELO_PINNED_GITHUB_TOKEN` as above.
-- **shfmt:** a copy that also installs shfmt takes porelo-buildtools' own steps for it:
-  - `actions/cache/restore` keyed `pinned-shfmt-<sha256>`;
-  - `pinned_fetch` into the home's `.cache/porelo-pinned/shfmt`;
-  - `actions/cache/save` when there was no hit.
+Inputs, each defaulting to what porelo-buildtools' own Build does:
+
+| Input | Choose it when |
+|---|---|
+| `bootstrap` | `build` (default) compiles the checkout's `machines` module; `ci-tools` lists the published porelo-machines' class path through the root pom's profile `ci-tools`; `exec` runs the published porelo-machines through the root pom's `exec@machines`, for a repository without that profile; `build-pom` lists it through `build/pom.xml` |
+| `class-path-file` | a later step reads the class path; the output `class-path-file` names where it is |
+| `update-snapshots` | `true` passes `-U` with `ci-tools`, for tools that are snapshots |
+| `pom-files` | the Maven cache key hashes other poms than `**/pom.xml`, such as `pom.xml` or `build/pom.xml` |
+| `shfmt` | `false` for a repository that does not run Spotless on shell scripts |
+| `shfmt-pin-file` | the repository keeps the shfmt pin in a file of one line, URL and sha256, such as `pins/shfmt` |
+| `snapshot-registry-check` | `true` where a forge other than github.com must name its snapshot registry in `MAVEN_SNAPSHOTS_URL` |
+| `build-tool` | `gradle` for a repository built by Gradle: its libraries are cached, the wrapper's jar and distribution are checked and placed, and Gradle installs the GraalVM |
+
+The action has no `maven-cache-key` output and writes no `maven-cache-restored` marker: it exports
+`PORELO_MAVEN_CACHE_KEY` and `PORELO_MAVEN_CACHE_SINCE`, which `maven-cache-keep` reads. A repository that switches to it
+uses `pinned-jdk` plus `maven-cache-keep` with `job-status: ${{ job.status }}` as the job's last step, in place of its
+`maven-cache-save`.
+
+The outputs `maven`, `wrapper`, `shfmt` and `graalvm` name the cache entries the job restored or saved, for the job that
+prunes; the Maven repository is saved by the `maven-cache-keep` action as the job's last step.
 
 ## Fill the mirror
 

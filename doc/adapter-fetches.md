@@ -9,7 +9,6 @@ defined, beside the shared scripts.
 | File | Held by |
 |---|---|
 | `.github/actions/porelo-fetch/` | `check-shared`, byte for byte |
-| `.github/actions/pinned-jdk/action.yml` | the pattern; it calls `wrapper-dist.sh maven` |
 | `.github/scripts/package-list.sh` | the pattern |
 | the two `-Daether.connector.*` lines of `.mvn/jvm.config` | the pattern |
 
@@ -23,13 +22,35 @@ defined, beside the shared scripts.
   publisher check, `pinned-mirror` after the upload, and every read of an index under `pinned_retry`.
 - The update workflow: the `packages` job, the only one beside `update` that writes.
 
+## Use the shared pinned JDK
+
+Name the action by the commit of its release, with the exact version beside it, and choose its inputs; an agent
+adapter takes the published porelo-machines through the root pom's profile `ci-tools`:
+
+```yaml
+- uses: porelo-ai/porelo-buildtools/.github/actions/pinned-jdk@<40-digit-commit> # vX.Y.Z
+  with:
+      bootstrap: ci-tools
+      shfmt: 'false'
+      snapshot-registry-check: 'true'
+```
+
+The action calls `wrapper-dist.sh maven` from its own commit, so the action needs no copy of the folder; a repository
+that still holds the `porelo-fetch` folder keeps it whole, since `check-shared` refuses a folder that differs, misses a
+file or holds another, whether the call names it or not. Its other inputs are on
+[the user page](pinned-downloads.md#use-the-pinned-jdk-in-a-job).
+
+The action exports `PORELO_MAVEN_CACHE_KEY` and `PORELO_MAVEN_CACHE_SINCE`, which the `maven-cache-keep` action reads;
+it has no `maven-cache-key` output and writes no `maven-cache-restored` marker. A repository that switches to it
+puts `maven-cache-keep` with `job-status: ${{ job.status }}` as the job's last step in place of its `maven-cache-save`.
+
 ## Use the shared Artifactory helper
 
 Name the action by the commit of its release, with the exact version beside it. Replace the commit and version
 placeholders with the release's forty hexadecimal digits and version:
 
 ```yaml
-- uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@<40-digit-commit> # v0.x.y
+- uses: porelo-ai/porelo-buildtools/.github/actions/artifactory@<40-digit-commit> # vX.Y.Z
 - name: Upload a package
   env:
       JF_URL: ${{ vars.JF_URL }}
@@ -75,7 +96,7 @@ without a token. A caller that wants a retry wraps the whole call in `pinned_ret
 ## The order
 
 1. Copy the folder, and move every `pinned.sh` source line to it.
-2. `pinned-jdk`, `.mvn/jvm.config`, the pinned `artifactory` action.
+2. The pinned `pinned-jdk` and `artifactory` actions, `.mvn/jvm.config`.
 3. The package list and the tools step.
 4. `downloads.yml`, `check-fetches`, `pinned-mirror`.
 5. The conditional publisher check, the update workflow's job.

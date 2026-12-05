@@ -1,18 +1,66 @@
-# The GraalVM the CI snapshots pin, installed on a GitHub runner and checked against its digest - so a
-# job compiles with the same JDK a leg builds with, and never with whatever release a moving name ('25')
-# resolved to that day. The pin lives in machines/pom.xml and is moved by the Machine images
-# workflow once a release is three days old.
+# The GraalVM the CI snapshots pin, installed on a runner of GitHub or of a host's Forgejo and checked against its
+# digest - so a job compiles with the same JDK a leg builds with, and never with whatever release a moving name
+# ('25') resolved to that day. The pin lives in machines/pom.xml and is moved by the Machines workflow once a
+# release is three days old. This is the one copy: a repository's Build calls it by a pinned
+# 'uses: porelo-ai/porelo-buildtools/.github/actions/pinned-jdk@<40 hex> # vX.Y.Z' and keeps none of its own;
+# this repository's own workflows call it by './.github/actions/pinned-jdk'.
 #
 # Bootstrapped from the runner's own Java 25 (JAVA_HOME_25_X64), which runs porelo-machines once to
-# install the pinned one; nothing that JDK compiles is published. Needs the repository checked out.
+# install the pinned one; nothing that JDK compiles is published. Needs the repository checked out. How the tool is
+# reached is the input 'bootstrap'; what else differs between repositories is the other inputs, each defaulting to
+# what this repository's own Build does.
 #
 # Also the shfmt porelo-parent pins (shfmt.version), which Spotless checks every *.sh against in validate and does not
 # download: first, since even the GraalVM's installation runs 'validate', and the tree holds shell scripts.
 #
 # Each pinned download is cached by its digest and checked against it again after a hit, and tried again by the one
-# rule in pinned.sh, which PinnedRetry in porelo-pinned-rule follows too.
+# rule in pinned.sh, which PinnedRetry in porelo-pinned-rule follows too. The action finds the porelo-fetch folder
+# beside it through GITHUB_ACTION_PATH, never through the caller's checkout, and uses only what the runners of
+# GitHub and of Forgejo both set: GITHUB_ACTION_PATH, RUNNER_TEMP, GITHUB_SERVER_URL, github.token and the runner's
+# JAVA_HOME_25_X64, besides the job's own environment.
 name: Pinned GraalVM
 description: Installs the GraalVM porelo-machines pins, checked against its digest, as JAVA_HOME for the rest of the job, and the pinned shfmt on the PATH.
+inputs:
+    build-tool:
+        description: >-
+            maven, or gradle for a repository whose build runs Gradle: it then restores Gradle's libraries, checks the
+            wrapper's jar against gradle/wrapper/gradle-wrapper.jar.sha256, places the wrapper's distribution and has
+            Gradle install the GraalVM; no Maven cache, no Maven wrapper and no class path are made.
+        default: maven
+    bootstrap:
+        description: >-
+            How porelo-machines is reached with the build-tool maven. 'build' compiles the machines module of the
+            checkout (porelo-buildtools itself). 'ci-tools' lists the class path of the published porelo-machines
+            through the root pom's profile ci-tools. 'exec' runs the published porelo-machines through the root pom's
+            execution exec@machines, for a repository without that profile. 'build-pom' lists the class path through
+            build/pom.xml.
+        default: build
+    class-path-file:
+        description: >-
+            Where the class path of porelo-machines is written, relative to the checkout or absolute; 'exec' writes
+            none. Empty means machines/target/jdk-cp.txt for 'build', target/jdk-cp.txt for 'ci-tools' and
+            $RUNNER_TEMP/tools-cp.txt for 'build-pom'.
+        default: ''
+    update-snapshots:
+        description: "'true' passes -U to the Maven run of 'ci-tools', for tools that are snapshots; 'exec' always does."
+        default: 'false'
+    pom-files:
+        description: The poms hashFiles names in the Maven cache key.
+        default: '**/pom.xml'
+    shfmt:
+        description: "'true' installs the pinned shfmt on the PATH of a Linux runner; 'false' installs none."
+        default: 'true'
+    shfmt-pin-file:
+        description: >-
+            A file of the checkout holding one line, the shfmt's URL and its sha256, to install instead of the pin kept
+            in this action. Empty means the pin of this action.
+        default: ''
+    snapshot-registry-check:
+        description: >-
+            'true' stops a job on a forge other than github.com whose MAVEN_SNAPSHOTS_URL is empty, since
+            settings.xml would then fall back to Central's snapshots and the forge's own would never be built against;
+            with the build-tool gradle PORELO_PACKAGES_READ_TOKEN must be set too.
+        default: 'false'
 # The key of each cache the job restored or saved, for the job that keeps only the newest entry of each (build.yml's
 # prune): a job that fetches code holds no token that deletes. Empty where nothing was restored or saved.
 outputs:
@@ -35,25 +83,72 @@ outputs:
         value: >-
             ${{ steps.graalvm-cache.outputs.cache-matched-key
             || (steps.graalvm-save.outcome == 'success' && steps.graalvm-cache.outputs.cache-primary-key) || '' }}
+    class-path-file:
+        description: The file holding the class path of porelo-machines, as the input names it; empty with the bootstrap exec or the build-tool gradle.
+        value: ${{ steps.graalvm-pin.outputs.class-path-file }}
 runs:
     using: composite
     steps:
+        # An input this action does not know is refused before anything runs, never read as a default.
+        - name: Check the inputs
+          shell: bash
+          env:
+              BUILD_TOOL: ${{ inputs.build-tool }}
+              BOOTSTRAP: ${{ inputs.bootstrap }}
+              CLASS_PATH_FILE: ${{ inputs.class-path-file }}
+              UPDATE: ${{ inputs.update-snapshots }}
+              SHFMT: ${{ inputs.shfmt }}
+              PIN_FILE: ${{ inputs.shfmt-pin-file }}
+              REGISTRY_CHECK: ${{ inputs.snapshot-registry-check }}
+          run: |
+              set -eu
+              refuse() { echo "::error::the input $1 $2"; exit 1; }
+              case "$BUILD_TOOL" in maven | gradle) ;; *) refuse build-tool "must be maven or gradle" ;; esac
+              case "$BOOTSTRAP" in build | ci-tools | exec | build-pom) ;; *) refuse bootstrap "must be build, ci-tools, exec or build-pom" ;; esac
+              case "$UPDATE" in true | false) ;; *) refuse update-snapshots "must be true or false" ;; esac
+              case "$SHFMT" in true | false) ;; *) refuse shfmt "must be true or false" ;; esac
+              case "$REGISTRY_CHECK" in true | false) ;; *) refuse snapshot-registry-check "must be true or false" ;; esac
+              [ -z "$PIN_FILE" ] || [ "$SHFMT" = true ] || refuse shfmt-pin-file "is set while shfmt is not true"
+              case "$CLASS_PATH_FILE" in *$'\n'*) refuse class-path-file "holds a newline" ;; esac
+
+        # Without it settings.xml falls back to Central's snapshots, and the forge's own are never built against.
+        - name: The forge names its snapshot registry
+          if: inputs.snapshot-registry-check == 'true'
+          shell: bash
+          env:
+              BUILD_TOOL: ${{ inputs.build-tool }}
+          run: |
+              set -eu
+              server="${GITHUB_SERVER_URL:-}"
+              [ "${server%/}" != https://github.com ] || exit 0
+              names=(MAVEN_SNAPSHOTS_URL)
+              [ "$BUILD_TOOL" != gradle ] || names+=(PORELO_PACKAGES_READ_TOKEN)
+              for name in "${names[@]}"; do
+                  value="${!name:-}"
+                  if [ -z "${value//[[:space:]]/}" ]; then
+                      echo "::error::$name is empty on ${server:-this forge}, which must name its snapshot registry"
+                      exit 1
+                  fi
+              done
+
         # The local Maven repository, restored by its prefix and never saved here: build.yml's build job saves it
         # with maven-cache-keep as its last step, holding only what it read, so old versions do not pile up. Keyed by
         # the run and its attempt, so a run that fetched what a moved parent or BOM brought can save it: an existing
         # key is never saved over, and the poms alone do not say what they resolve to.
-        - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        - if: inputs.build-tool == 'maven'
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           id: maven-cache
           with:
               path: ~/.m2/repository
-              key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+              key: maven-${{ runner.os }}-${{ hashFiles(inputs.pom-files) }}-${{ github.run_id }}-${{ github.run_attempt }}
               restore-keys: |
-                  maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}-
+                  maven-${{ runner.os }}-${{ hashFiles(inputs.pom-files) }}-
                   maven-${{ runner.os }}-
 
         # Every restored file is marked unread, at the epoch: the runner's relatime then records the first read of each,
         # and maven-cache-keep keeps only the files read after this step.
         - name: Mark the restored Maven repository unread
+          if: inputs.build-tool == 'maven'
           id: maven-unread
           shell: bash
           env:
@@ -78,47 +173,79 @@ runs:
 
         # The wrapper's Maven, placed once per pin by wrapper-dist.sh and kept here, so a job fetches it only on a miss.
         # Saved once placed, below.
-        - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        - if: inputs.build-tool == 'maven'
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           id: wrapper-cache
           with:
               path: ~/.m2/wrapper
               key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
         # Every pinned download is kept by its digest and checked again after a cache hit; pinned.sh beside this file
-        # holds the one rule by which a download is tried again (about 15 minutes of pauses before red).
-        - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # holds the one rule by which a download is tried again (about 15 minutes of pauses before red). The key is the
+        # pin's digest, or the hash of the pin file a repository names.
+        - name: Name the shfmt cache
+          if: inputs.shfmt == 'true' && runner.os == 'Linux'
+          id: shfmt-pin
+          shell: bash
+          env:
+              PIN_FILE: ${{ inputs.shfmt-pin-file }}
+          run: |
+              set -eu
+              if [ -n "$PIN_FILE" ]; then
+                  [ -f "$PIN_FILE" ] || { echo "::error::the shfmt pin file $PIN_FILE is missing"; exit 1; }
+                  echo "key=pinned-shfmt-$(sha256sum -- "$PIN_FILE" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+              else
+                  echo "key=pinned-shfmt-d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea" >> "$GITHUB_OUTPUT"
+              fi
+
+        - if: inputs.shfmt == 'true' && runner.os == 'Linux'
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           id: shfmt-cache
           with:
               path: ~/.cache/porelo-pinned/shfmt
-              key: pinned-shfmt-d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea
+              key: ${{ steps.shfmt-pin.outputs.key }}
 
         # Spotless refuses an shfmt of another version than the parent pins, so a moved pin fails here loudly.
         - name: Install the pinned shfmt
+          if: inputs.shfmt == 'true' && runner.os == 'Linux'
           shell: bash
           env:
+              PIN_FILE: ${{ inputs.shfmt-pin-file }}
               # The job's token, for a download from https://github.com alone; none on a host's forge.
               PORELO_PINNED_GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}
           run: |
               set -eu
               . "$GITHUB_ACTION_PATH/../porelo-fetch/pinned.sh"
-              VERSION=3.12.0
-              pinned_fetch "https://github.com/mvdan/sh/releases/download/v$VERSION/shfmt_v${VERSION}_linux_amd64" \
-                  d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea \
-                  "$HOME/.cache/porelo-pinned/shfmt/shfmt"
+              if [ -n "$PIN_FILE" ]; then
+                  read -r url sha256 < "$PIN_FILE" || { echo "::error::$PIN_FILE holds no whole line"; exit 1; }
+                  [[ $url == https://* ]] || { echo "::error::$PIN_FILE names no https:// address"; exit 1; }
+                  [[ $sha256 =~ ^[0-9a-f]{64}$ ]] || { echo "::error::$PIN_FILE names no sha256 of 64 lowercase hex digits"; exit 1; }
+                  pinned_fetch "$url" "$sha256" "$HOME/.cache/porelo-pinned/shfmt/shfmt"
+              else
+                  VERSION=3.12.0
+                  pinned_fetch "https://github.com/mvdan/sh/releases/download/v$VERSION/shfmt_v${VERSION}_linux_amd64" \
+                      d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea \
+                      "$HOME/.cache/porelo-pinned/shfmt/shfmt"
+              fi
               mkdir -p "$RUNNER_TEMP/bin"
               install -m 0755 "$HOME/.cache/porelo-pinned/shfmt/shfmt" "$RUNNER_TEMP/bin/shfmt"
               echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-        - if: steps.shfmt-cache.outputs.cache-hit != 'true'
+        - if: inputs.shfmt == 'true' && runner.os == 'Linux' && steps.shfmt-cache.outputs.cache-hit != 'true'
           id: shfmt-save
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ~/.cache/porelo-pinned/shfmt
-              key: pinned-shfmt-d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea
+              key: ${{ steps.shfmt-cache.outputs.cache-primary-key }}
 
         - name: The tools that install the pinned GraalVM, and its digest
+          if: inputs.build-tool == 'maven'
           id: graalvm-pin
           shell: bash
+          env:
+              BOOTSTRAP: ${{ inputs.bootstrap }}
+              CLASS_PATH_FILE: ${{ inputs.class-path-file }}
+              UPDATE: ${{ inputs.update-snapshots }}
           run: |
               set -eu
               if [ -z "${JAVA_HOME_25_X64:-}" ]; then
@@ -129,44 +256,139 @@ runs:
               # The wrapper's Maven is a pinned file, fetched by the one rule with the mirror second and placed where
               # mvnw looks, so mvnw fetches nothing itself; one already there is kept.
               bash "$GITHUB_ACTION_PATH/../porelo-fetch/wrapper-dist.sh" maven
-              ./mvnw -B -q -s settings.xml -pl machines -am install -DskipTests
-              ./mvnw -B -q -s settings.xml -pl machines dependency:build-classpath \
-                  -Dmdep.outputFile=target/jdk-cp.txt
-              # A failure says so: set -e alone would end the step at this assignment without a word.
-              sha256=$("$JAVA_HOME/bin/java" -cp "machines/target/classes:$(cat machines/target/jdk-cp.txt)" \
-                  org.fuin.porelo.machines.Main jdk --print-sha256) \
-                  || { echo "::error::porelo-machines could not name the pinned digest (exit $?)"; exit 1; }
+              update=()
+              [ "$UPDATE" != true ] || update=(-U)
+              file=$CLASS_PATH_FILE
+              case "$BOOTSTRAP" in
+                  build) : "${file:=machines/target/jdk-cp.txt}" ;;
+                  ci-tools) : "${file:=target/jdk-cp.txt}" ;;
+                  build-pom) : "${file:=$RUNNER_TEMP/tools-cp.txt}" ;;
+              esac
+              # Maven resolves a relative path against the module it runs in, so the path is made absolute here.
+              if [ -n "$file" ]; then
+                  case "$file" in /*) ;; *) file=$PWD/$file ;; esac
+              fi
+              case "$BOOTSTRAP" in
+                  build)
+                      ./mvnw -B -q -s settings.xml -pl machines -am install -DskipTests
+                      ./mvnw -B -q -s settings.xml -pl machines dependency:build-classpath -Dmdep.outputFile="$file"
+                      # The class path to run the module just built.
+                      whole=$(cat "$file")
+                      printf '%s:%s\n' "$PWD/machines/target/classes" "$whole" > "$file.whole"
+                      mv "$file.whole" "$file"
+                      ;;
+                  ci-tools)
+                      # MAVEN_ARGS, where the workflow sets it, says -U or -P!standard,!forge,!upstream.
+                      # MAVEN_SNAPSHOTS_URL and MAVEN_UPSTREAM_SNAPSHOTS_URL from the workflow and
+                      # PORELO_PACKAGES_READ_TOKEN from this step say where snapshots come from.
+                      mkdir -p "$(dirname "$file")"
+                      ./mvnw -B -q ${update[@]+"${update[@]}"} -Pci-tools -s settings.xml dependency:build-classpath \
+                          -Dmdep.outputFile="$file"
+                      ;;
+                  build-pom)
+                      mkdir -p "$(dirname "$file")"
+                      ./mvnw -B -q -f build/pom.xml dependency:build-classpath -Dmdep.outputFile="$file"
+                      ;;
+                  exec) file= ;;
+                  *)
+                      echo "::error::the input bootstrap names '$BOOTSTRAP', which is none of build, ci-tools, exec and build-pom"
+                      exit 1
+                      ;;
+              esac
+              # A failure says so, with what the tool said: set -e alone would end the step at this assignment without
+              # a word, and under -q Maven's [ERROR] lines go to standard output, into the capture.
+              if [ -n "$file" ]; then
+                  tools=$(cat "$file")
+                  said=$("$JAVA_HOME/bin/java" -cp "$tools" org.fuin.porelo.machines.Main jdk --print-sha256) \
+                      || { code=$?; printf '%s\n' "$said"; echo "::error::porelo-machines could not name the pinned digest (exit $code)"; exit 1; }
+              else
+                  said=$(./mvnw -B -q -U -s settings.xml -N exec:exec@machines -Dmachines.args="jdk --print-sha256") \
+                      || { code=$?; printf '%s\n' "$said"; echo "::error::porelo-machines could not name the pinned digest (exit $code)"; exit 1; }
+              fi
+              sha256=$(grep -xE '[0-9a-f]{64}' <<<"$said" | tail -n 1 || true)
               [[ $sha256 =~ ^[0-9a-f]{64}$ ]] \
-                  || { echo "::error::porelo-machines named no pinned digest"; exit 1; }
+                  || { printf '%s\n' "$said"; echo "::error::porelo-machines named no pinned digest"; exit 1; }
               echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+              echo "class-path-file=$file" >> "$GITHUB_OUTPUT"
 
         # The wrapper ran in the step above, so its Maven is there to keep.
-        - if: steps.wrapper-cache.outputs.cache-hit != 'true'
+        - if: inputs.build-tool == 'maven' && steps.wrapper-cache.outputs.cache-hit != 'true'
           id: wrapper-save
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ~/.m2/wrapper
               key: ${{ steps.wrapper-cache.outputs.cache-primary-key }}
 
-        - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        - if: inputs.build-tool == 'maven'
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           id: graalvm-cache
           with:
               path: ~/.cache/porelo-pinned/graalvm
               key: pinned-graalvm-${{ steps.graalvm-pin.outputs.sha256 }}
 
         - name: Install the pinned GraalVM
+          if: inputs.build-tool == 'maven'
           shell: bash
           env:
+              CLASS_PATH_FILE: ${{ steps.graalvm-pin.outputs.class-path-file }}
               # The job's token, for a download from https://github.com alone; none on a host's forge.
               PORELO_PINNED_GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}
           run: |
               set -eu
-              "$JAVA_HOME_25_X64/bin/java" -cp "machines/target/classes:$(cat machines/target/jdk-cp.txt)" \
-                  org.fuin.porelo.machines.Main jdk --github --cache "$HOME/.cache/porelo-pinned/graalvm"
+              export JAVA_HOME="$JAVA_HOME_25_X64"
+              if [ -n "$CLASS_PATH_FILE" ]; then
+                  tools=$(cat "$CLASS_PATH_FILE")
+                  "$JAVA_HOME/bin/java" -cp "$tools" \
+                      org.fuin.porelo.machines.Main jdk --github --cache "$HOME/.cache/porelo-pinned/graalvm"
+              else
+                  ./mvnw -B -q -s settings.xml -N exec:exec@machines \
+                      -Dmachines.args="jdk --github --cache $HOME/.cache/porelo-pinned/graalvm"
+              fi
 
-        - if: steps.graalvm-cache.outputs.cache-hit != 'true'
+        - if: inputs.build-tool == 'maven' && steps.graalvm-cache.outputs.cache-hit != 'true'
           id: graalvm-save
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ~/.cache/porelo-pinned/graalvm
               key: pinned-graalvm-${{ steps.graalvm-pin.outputs.sha256 }}
+
+        # Gradle's distribution and the libraries, between runs. Never the IDEs: three of them, zipped and unpacked, are
+        # some 17 GB, and restoring them filled the runner's disk before the job could make room. An exclusion only
+        # removes a path the patterns matched, never one inside a matched directory, so each group is matched alone.
+        - if: inputs.build-tool == 'gradle'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  ~/.gradle/caches/modules-2/files-2.1/*
+                  !~/.gradle/caches/modules-2/files-2.1/idea
+                  ~/.gradle/caches/modules-2/metadata-*
+                  ~/.gradle/wrapper
+              key: gradle-libraries-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '*.gradle.kts', 'gradle.properties') }}
+              restore-keys: gradle-libraries-${{ runner.os }}-
+
+        # gradlew runs gradle-wrapper.jar; it is checked before it first runs, against a digest kept in the repository
+        # and moved with the wrapper, so no list is fetched for it.
+        - name: The Gradle Wrapper's jar
+          if: inputs.build-tool == 'gradle'
+          shell: bash
+          run: sha256sum -c gradle/wrapper/gradle-wrapper.jar.sha256
+
+        # The wrapper's own download has no retry, no second source and no stall limit, so it finds Gradle in place.
+        - name: The Gradle Wrapper's distribution
+          if: inputs.build-tool == 'gradle'
+          shell: bash
+          run: bash "$GITHUB_ACTION_PATH/../porelo-fetch/wrapper-dist.sh" gradle
+
+        - name: Install the pinned GraalVM through Gradle
+          if: inputs.build-tool == 'gradle'
+          shell: bash
+          run: |
+              set -eu
+              if [ -z "${JAVA_HOME_25_X64:-}" ]; then
+                  echo "::error::this runner has no Java 25 to install the pinned GraalVM with (JAVA_HOME_25_X64)"
+                  exit 1
+              fi
+              export JAVA_HOME="$JAVA_HOME_25_X64"
+              # porelo-machines from Central at gradle/libs.versions.toml's porelo-buildtools, run by that Java. The
+              # daemon is not kept: the next step's Gradle runs on the GraalVM this installs.
+              ./gradlew -q --no-daemon machines -Pmachines.args="jdk --github"

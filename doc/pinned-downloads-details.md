@@ -311,10 +311,12 @@ stopped while the rule still waits.
 
 ## The action in a repository
 
-The `pinned-jdk` action has no single source. Each repository holds its own copy, and beside it the folder
-`.github/actions/porelo-fetch`, copied whole and unchanged from porelo-buildtools: the rule and, in `mirrors/`, the
-lists of distribution mirrors. Where a repository holds the folder, `check-shared` refuses one that differs from the one
-the porelo-release it runs carries, misses a file or holds another, whether the call names it or not.
+The `pinned-jdk` action exists once, in porelo-buildtools, and a repository's Build calls it by a pinned
+`uses: porelo-ai/porelo-buildtools/.github/actions/pinned-jdk@<40-digit-commit> # vX.Y.Z`; porelo-buildtools' own
+workflows call it by `./.github/actions/pinned-jdk`. It finds the folder `porelo-fetch` beside itself through
+`GITHUB_ACTION_PATH` and uses only what the runners of GitHub and of Forgejo set alike: `GITHUB_ACTION_PATH`,
+`RUNNER_TEMP`, `GITHUB_SERVER_URL`, `github.token` and the runner's `JAVA_HOME_25_X64`, besides the job's own
+environment. A host's Forgejo resolves the `uses:` from github.com, which needs that address reachable and the
+commit pushed.
 
-How to move a repository's copy, and what varies between copies, is on the
-[user page](pinned-downloads.md#move-a-repositorys-pinned-jdk-action).
+What a repository chooses is the action's inputs, on the [user page](pinned-downloads.md#use-the-pinned-jdk-in-a-job).
