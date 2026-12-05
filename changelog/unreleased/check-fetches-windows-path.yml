@@ -1,0 +1,2 @@
+title: "`check-fetches` takes a pin path with a folder on Windows too: it compares the path as written, with `/`, against its parts joined by `/`, not against the system's own spelling, which writes backslashes there."
+type: fixed

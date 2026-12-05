@@ -505,6 +505,53 @@ class DownloadsTest {
                 .hasMessageContaining("hosts[0].pins[0].definition");
     }
 
+    // Prevents every pin path with a folder from being refused on Windows, whose paths are
+    // written with backslashes.
+    @Test
+    void takesAPathWithAFolderWhereTheSystemWritesPathsWithBackslashes() throws Stop {
+        assertThat(
+                        Downloads.plain(
+                                "tool/pins/flutter-linux",
+                                windowsPath("tool", "pins", "flutter-linux"),
+                                "downloads.yml",
+                                "f"))
+                .isEqualTo("tool/pins/flutter-linux");
+        assertThatThrownBy(
+                        () ->
+                                Downloads.plain(
+                                        "tool//pins",
+                                        windowsPath("tool", "pins"),
+                                        "downloads.yml",
+                                        "f"))
+                .hasMessageContaining("is tool//pins, not a plain path");
+    }
+
+    /** A relative path as Windows makes it: its parts as given, written with backslashes. */
+    private static Path windowsPath(String... parts) {
+        final Path[] self = new Path[1];
+        self[0] =
+                (Path)
+                        java.lang.reflect.Proxy.newProxyInstance(
+                                Path.class.getClassLoader(),
+                                new Class<?>[] {Path.class},
+                                (proxy, method, args) ->
+                                        switch (method.getName()) {
+                                            case "isAbsolute" -> false;
+                                            case "normalize" -> self[0];
+                                            case "iterator" ->
+                                                    java.util.Arrays.stream(parts)
+                                                            .map(DownloadsTest::windowsPath)
+                                                            .iterator();
+                                            case "toString" -> String.join("\\", parts);
+                                            case "equals" -> proxy == args[0];
+                                            case "hashCode" -> System.identityHashCode(proxy);
+                                            default ->
+                                                    throw new UnsupportedOperationException(
+                                                            method.getName());
+                                        });
+        return self[0];
+    }
+
     // Prevents a definition that was not built from reading as one with nothing to copy.
     @Test
     void cannotAnswerForADefinitionThatIsNotBuilt() throws IOException {

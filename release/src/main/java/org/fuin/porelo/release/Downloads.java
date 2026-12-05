@@ -483,6 +483,11 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
         } catch (java.nio.file.InvalidPathException ex) {
             throw fault(origin, where, "is " + text.replace('\0', '?') + ", not a path");
         }
+        return plain(text, path, origin, where);
+    }
+
+    /** The checks of {@link #path} on the path the system made of {@code text}. */
+    static String plain(String text, Path path, String origin, String where) throws Stop {
         if (path.isAbsolute() || text.startsWith("/") || text.contains("\\")) {
             throw fault(origin, where, "is " + text + ", which must be a relative path");
         }
@@ -491,7 +496,12 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
                 throw fault(origin, where, "is " + text + ", which leaves the repository");
             }
         }
-        if (!text.equals(path.toString()) || !path.equals(path.normalize())) {
+        // Its parts joined by '/', never path.toString(), which writes the system's separator.
+        final List<String> parts = new ArrayList<>();
+        for (final Path part : path) {
+            parts.add(part.toString());
+        }
+        if (!text.equals(String.join("/", parts)) || !path.equals(path.normalize())) {
             throw fault(origin, where, "is " + text + ", not a plain path");
         }
         return text;
