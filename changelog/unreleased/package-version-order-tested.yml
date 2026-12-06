@@ -1,0 +1,2 @@
+title: "Tests against real dpkg and rpm hold the mapped package versions and the prune comparator to the same order across releases, snapshot runs and a run number's width."
+type: added

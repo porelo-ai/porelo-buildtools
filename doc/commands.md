@@ -516,6 +516,9 @@ Both must carry the project's version as the packaging promises:
 - a release is its own version;
 - the rpm's release is `1`, so the two say the same.
 
+Tests against real `dpkg` and `rpm` hold this order and its agreement with the prune comparator.
+The mapping's `~` puts a snapshot below its release in both package managers.
+
 Refused, each named: a deb of another name or version, and an rpm whose name, version or release differs, such as the
 timestamp release the rpm plugin gives a snapshot unless told not to.
 
