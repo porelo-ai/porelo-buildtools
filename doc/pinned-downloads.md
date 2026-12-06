@@ -40,6 +40,10 @@ You want a script to download a file by its digest, by the same rule as every Bu
 A function you give `pinned_retry` runs in a subshell, so it sees your functions and variables. It stops at its first
 failing command as long as `pinned_retry` is a statement of its own and not a condition. A secret it pipes into a
 command comes from a variable, never from `pinned_retry`'s standard input, which the first attempt would use up.
+When your standard input is a terminal, the command gets `/dev/null` as its input instead, and it ignores SIGTTOU and
+SIGTTIN: it runs in a process group of its own, which is never the terminal's foreground, so a command that sets the
+terminal goes on, and one that reads it gets end of input or an error at once instead of waiting until its attempt
+ends.
 
 `pinned.sh` lies in `.github/actions/porelo-fetch/`, a folder a repository copies whole and unchanged from
 porelo-buildtools. It needs bash, curl and sha256sum, so it runs on a runner, in a VM and in a container.

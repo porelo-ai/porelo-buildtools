@@ -1,0 +1,2 @@
+title: "The shared `pinned_attempted` no longer holds a command that uses the terminal until its attempt ends: a command that sets the terminal goes on, and one that reads it gets end of input or an error at once, since it runs in a process group of its own that is never the terminal's foreground."
+type: fixed

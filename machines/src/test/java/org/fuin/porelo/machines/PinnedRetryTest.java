@@ -1,7 +1,9 @@
 package org.fuin.porelo.machines;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -11,7 +13,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.fuin.porelo.pinned.PinnedRetry;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -959,6 +963,94 @@ class PinnedRetryTest {
                         + "else printf pinned > \"$out\"; printf 200; fi",
                 "echo \"slept $1\" >&2",
                 env);
+    }
+
+    // Prevents a command that sets its input's terminal from being stopped: it runs in a group of
+    // its own, which is never the terminal's foreground, so SIGTTOU would stop it for good.
+    @Test
+    void theShellEndsACommandThatSetsItsInputsTerminal() throws IOException, InterruptedException {
+        final Ran ran =
+                onTerminal(
+                        "pinned_attempted 30 sh -c 'if [ -t 0 ]; then stty -echo; fi; echo marker';"
+                                + " echo \"status $?\"");
+
+        assertThat(ran.out()).contains("marker").contains("status 0");
+        assertThat(ran.exit()).as(ran.out()).isZero();
+    }
+
+    // Prevents a command that opens the terminal itself and sets it from being stopped; its own
+    // input does not matter there.
+    @Test
+    void theShellEndsACommandThatSetsTheTerminalItOpensItself()
+            throws IOException, InterruptedException {
+        final Ran ran =
+                onTerminal(
+                        "pinned_attempted 30 sh -c 'stty -echo < /dev/tty; echo marker'; echo"
+                                + " \"status $?\"");
+
+        assertThat(ran.out()).contains("marker").contains("status 0");
+        assertThat(ran.exit()).as(ran.out()).isZero();
+    }
+
+    // Prevents a command that reads the terminal from waiting until its attempt ends: the read
+    // fails at once, since a group of its own could never read the terminal.
+    @Test
+    void theShellEndsACommandThatReadsTheTerminalAtOnce() throws IOException, InterruptedException {
+        final Ran ran =
+                onTerminal(
+                        "start=$SECONDS; pinned_attempted 30 sh -c 'read x < /dev/tty; echo \"read $?\"';"
+                                + " echo \"status $? after $((SECONDS - start)) s\"");
+
+        assertThat(ran.out())
+                .contains("read ")
+                .doesNotContain("read 0")
+                .doesNotContain("status 124");
+        assertThat(ran.out()).containsPattern("after [0-9] s");
+        assertThat(ran.exit()).as(ran.out()).isZero();
+    }
+
+    // Prevents the fix from taking away an input that is no terminal: a pipe still reaches the
+    // command.
+    @Test
+    void theShellStillGivesACommandAPipedInput() throws IOException, InterruptedException {
+        final Ran ran = onTerminal("echo marker | pinned_attempted 30 cat; echo \"status $?\"");
+
+        assertThat(ran.out()).contains("marker").contains("status 0");
+        assertThat(ran.exit()).as(ran.out()).isZero();
+    }
+
+    /**
+     * Runs the body in bash as the foreground of a new pseudo-terminal, through util-linux {@code
+     * script}, with the script's functions loaded. The run is bounded; what it left behind is
+     * killed. A missing {@code script} skips the test, and fails it on GitHub.
+     */
+    private Ran onTerminal(String body) throws IOException, InterruptedException {
+        if (!Stream.of(System.getenv("PATH").split(File.pathSeparator))
+                .anyMatch(path -> Files.isExecutable(Path.of(path, "script")))) {
+            final String message = "script (util-linux) is missing, so no terminal is proved";
+            if (System.getenv("GITHUB_ACTIONS") != null) {
+                fail(message);
+            }
+            Assumptions.abort(message);
+        }
+        final Path driver = dir.resolve("terminal.sh");
+        Files.writeString(driver, ". \"" + SCRIPT.toAbsolutePath() + "\"\n" + body + "\n");
+        final Path out = dir.resolve("terminal.out");
+        final Process script =
+                new ProcessBuilder("script", "-qec", "bash " + driver, "/dev/null")
+                        .redirectErrorStream(true)
+                        .redirectOutput(out.toFile())
+                        .start();
+        try {
+            final boolean ended = script.waitFor(60, TimeUnit.SECONDS);
+            final String text = Files.readString(out, StandardCharsets.UTF_8);
+            assertThat(ended).as("ended within 60 s: " + text).isTrue();
+            return new Ran(text, script.exitValue());
+        } finally {
+            script.descendants().forEach(ProcessHandle::destroyForcibly);
+            script.destroyForcibly();
+            script.waitFor(10, TimeUnit.SECONDS);
+        }
     }
 
     /** What a run of bash printed, standard error included, and how it ended. */
