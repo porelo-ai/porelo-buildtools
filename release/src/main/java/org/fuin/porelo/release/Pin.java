@@ -1,16 +1,10 @@
 package org.fuin.porelo.release;
 
-import java.io.IOException;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
-import org.fuin.porelo.json.Json;
-import org.fuin.porelo.json.JsonException;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -405,28 +399,6 @@ public record Pin(
     }
 
     /**
-     * Reads the digest of the image built for a version.
-     *
-     * @param web where to read
-     * @param version the version
-     * @return the digest, or empty for a pin without an image
-     * @throws Stop refused when the tag does not exist, unanswered when it cannot be read
-     */
-    public Optional<String> imageDigest(Web web, String version) throws Stop {
-        if (image == null) {
-            return Optional.empty();
-        }
-        final URI address = URI.create(image.replace("{version}", version));
-        final Object digest =
-                field(json(fetch(web, address, Map.of(), version), address), "digest");
-        if (!(digest instanceof String found) || !Digests.IMAGE.matcher(found).matches()) {
-            throw Stop.refused(
-                    address + " gives '" + digest + "' as the image's digest, which is not one");
-        }
-        return Optional.of(found);
-    }
-
-    /**
      * One release's build: its digest, and where it is downloaded when that is not derived from the
      * version.
      *
@@ -473,26 +445,8 @@ public record Pin(
                             + spec);
         }
 
-        /**
-         * Reads the build of a release.
-         *
-         * @param web where to read
-         * @param version the release
-         * @param env the environment, for a token
-         * @return the build, or empty for a pin without a digest
-         * @throws Stop refused when there is no such release or build, unanswered when it cannot be
-         *     read
-         */
-        Optional<Artifact> artifact(Web web, String version, Map<String, String> env) throws Stop;
-
         /** A pin whose integrity is checked elsewhere, or that has none to check. */
-        record None() implements PinDigest {
-
-            @Override
-            public Optional<Artifact> artifact(Web web, String version, Map<String, String> env) {
-                return Optional.empty();
-            }
-        }
+        record None() implements PinDigest {}
 
         /**
          * One line of a sums file published per release, as Node publishes {@code SHASUMS256.txt}.
@@ -500,41 +454,14 @@ public record Pin(
          * @param template the file's address
          * @param asset the file name whose digest is read
          */
-        record Sums(String template, String asset) implements PinDigest {
-
-            @Override
-            public Optional<Artifact> artifact(Web web, String version, Map<String, String> env)
-                    throws Stop {
-                final URI address = URI.create(template.replace("{version}", version));
-                return Optional.of(
-                        new Artifact(
-                                Digests.fromSums(
-                                        fetch(web, address, Map.of(), version),
-                                        asset.replace("{version}", version),
-                                        version),
-                                null));
-            }
-        }
+        record Sums(String template, String asset) implements PinDigest {}
 
         /**
          * A {@code .sha256} file beside the download, holding the digest first.
          *
          * @param template the file's address
          */
-        record Sha256File(String template) implements PinDigest {
-
-            @Override
-            public Optional<Artifact> artifact(Web web, String version, Map<String, String> env)
-                    throws Stop {
-                final URI address = URI.create(template.replace("{version}", version));
-                final String[] words = fetch(web, address, Map.of(), version).strip().split("\\s+");
-                if (!Digests.SHA256.matcher(words[0]).matches()) {
-                    throw Stop.refused(
-                            address + " holds '" + words[0] + "', which is not a SHA-256 digest");
-                }
-                return Optional.of(new Artifact(words[0], null));
-            }
-        }
+        record Sha256File(String template) implements PinDigest {}
 
         /**
          * The one asset of a GitHub release whose name matches, with the digest GitHub computed for
@@ -544,91 +471,6 @@ public record Pin(
          * @param template the API address of the release, with {@code {version}}
          * @param name the pattern the asset's whole name matches
          */
-        record GithubAsset(String template, Pattern name) implements PinDigest {
-
-            @Override
-            public Optional<Artifact> artifact(Web web, String version, Map<String, String> env)
-                    throws Stop {
-                final URI address = URI.create(template.replace("{version}", version));
-                final Object assets =
-                        field(
-                                json(
-                                        fetch(
-                                                web,
-                                                address,
-                                                Release.githubHeaders(address, env),
-                                                version),
-                                        address),
-                                "assets");
-                final List<Map<?, ?>> matching = new ArrayList<>();
-                if (assets instanceof List<?> all) {
-                    for (final Object each : all) {
-                        if (each instanceof Map<?, ?> asset
-                                && asset.get("name") instanceof String file
-                                && name.matcher(file).matches()) {
-                            matching.add(asset);
-                        }
-                    }
-                }
-                if (matching.size() != 1) {
-                    throw Stop.refused(
-                            version
-                                    + " has "
-                                    + matching.size()
-                                    + " assets matching '"
-                                    + name
-                                    + "' - exactly one is pinned, refusing to guess");
-                }
-                final Map<?, ?> asset = matching.getFirst();
-                final Object digest = asset.get("digest");
-                final Object url = asset.get("browser_download_url");
-                if (!(digest instanceof String text)
-                        || !text.startsWith("sha256:")
-                        || !Digests.SHA256.matcher(text.substring("sha256:".length())).matches()) {
-                    throw Stop.refused(
-                            asset.get("name")
-                                    + " in "
-                                    + version
-                                    + " carries no SHA-256 digest: "
-                                    + digest);
-                }
-                if (!(url instanceof String download) || !download.startsWith("https://")) {
-                    throw Stop.refused(
-                            asset.get("name")
-                                    + " in "
-                                    + version
-                                    + " has no https download address");
-                }
-                return Optional.of(new Artifact(text.substring("sha256:".length()), download));
-            }
-        }
-    }
-
-    // A 404 is an answer - there is no such release - and every other failure is not.
-    private static String fetch(Web web, URI address, Map<String, String> headers, String version)
-            throws Stop {
-        final Optional<byte[]> body;
-        try {
-            body = web.read(address, headers);
-        } catch (IOException ex) {
-            throw Stop.unanswered(
-                    java.util.Objects.requireNonNullElse(ex.getMessage(), ex.toString()), ex);
-        }
-        if (body.isEmpty()) {
-            throw Stop.refused("there is no release " + version + " - " + address + " answers 404");
-        }
-        return new String(body.get(), StandardCharsets.UTF_8);
-    }
-
-    private static @Nullable Object json(String body, URI address) throws Stop {
-        try {
-            return Json.parse(body);
-        } catch (JsonException ex) {
-            throw Stop.unanswered(address + " did not answer with JSON: " + ex.getMessage(), ex);
-        }
-    }
-
-    private static @Nullable Object field(@Nullable Object parsed, String key) {
-        return parsed instanceof Map<?, ?> map ? map.get(key) : null;
+        record GithubAsset(String template, Pattern name) implements PinDigest {}
     }
 }

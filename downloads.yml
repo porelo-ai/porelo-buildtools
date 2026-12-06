@@ -40,7 +40,7 @@ hosts:
     kind: file
     mechanism: pinned_fetch
     pins:
-      # machines/AgentLeg.KEY_SHA256 is the digest, a Java constant no pin form reads.
+      # machines/LegInstall.KEY_SHA256 is the digest, a Java constant no pin form reads.
       - url: https://fuinorg.jfrog.io/artifactory/api/security/keypair/porelo-packages/public
         sha256: e6e1f9f0bfd76a816d12560937377926f5bfe3b48b58125337f8266915f2c280
   # The mirrors of .github/actions/porelo-fetch/mirrors/*.list, which the machines' package calls go through.

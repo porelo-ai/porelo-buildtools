@@ -68,7 +68,7 @@ public final class Rental {
          * @throws IllegalArgumentException If the channel is neither snapshots nor releases.
          */
         public Options {
-            AgentLeg.channel(channel);
+            LegInstall.channel(channel);
         }
 
         /**
@@ -169,7 +169,7 @@ public final class Rental {
         final String installs =
                 options.candidate() == null
                         ? ""
-                        : AgentLeg.sendCandidate(lease, options.os(), options.candidate());
+                        : LegCandidates.sendCandidate(lease, options.os(), options.candidate());
         System.out.println(
                 "\n-- installing Porelo from "
                         + options.artifactory()
@@ -177,10 +177,11 @@ public final class Rental {
                         + ", as an operator would --");
         run(
                 lease,
-                AgentLeg.install(options.os(), options.artifactory(), options.channel(), installs));
+                LegInstall.install(
+                        options.os(), options.artifactory(), options.channel(), installs));
 
         System.out.println("\n-- creating the " + USER + " user --");
-        run(lease, AgentLeg.account(USER, lease.authorizedKeys()));
+        run(lease, LegAccounts.account(USER, lease.authorizedKeys()));
 
         // The same grant a leg gets, for the same reason: a machine somebody leases by hand is the
         // one they reproduce a CI failure on, and one that cannot restart cannot reproduce the

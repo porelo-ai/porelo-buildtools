@@ -32,6 +32,6 @@ class PinnedKeyTest {
         assertThat(pinned.find()).as("downloads.yml pins the package key at its address").isTrue();
         assertThat(pinned.group(1))
                 .as("the digest downloads.yml pins for the key")
-                .isEqualTo(AgentLeg.KEY_SHA256);
+                .isEqualTo(LegInstall.KEY_SHA256);
     }
 }

@@ -43,8 +43,8 @@ class AgentLegProvisionTest {
             assertThat(provision("root", os))
                     .as("stock root leases keep their package and account commands on %s", os)
                     .containsExactly(
-                            AgentLeg.install(os, "https://packages.invalid", "'porelo-agent-pi'"),
-                            AgentLeg.account("acceptance"));
+                            LegInstall.install(os, "https://packages.invalid", "'porelo-agent-pi'"),
+                            LegAccounts.account("acceptance"));
         }
     }
 
@@ -72,7 +72,7 @@ class AgentLegProvisionTest {
                         HostKey.any("no connection is opened"),
                         () -> {})) {
             final String packages =
-                    AgentLeg.sendCandidate(
+                    LegCandidates.sendCandidate(
                             lease,
                             "ubuntu",
                             directory,
@@ -120,7 +120,7 @@ class AgentLegProvisionTest {
                         Spec.of("leg", "ubuntu", Kind.AMD64, "root", Keys.generated()),
                         HostKey.any("no connection is opened"),
                         () -> {})) {
-            AgentLeg.sendCandidate(
+            LegCandidates.sendCandidate(
                     lease,
                     "ubuntu",
                     directory,

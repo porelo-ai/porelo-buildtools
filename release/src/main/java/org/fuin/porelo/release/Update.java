@@ -178,7 +178,8 @@ public final class Update {
         moved.put(was, version);
         String pomText = property(pom.text(), pin.property(), version);
 
-        final Optional<Pin.Artifact> artifact = pin.digests().artifact(web, version, env);
+        final PinResolver resolver = new PinResolver(web, env);
+        final Optional<Pin.Artifact> artifact = resolver.artifact(pin.digests(), version);
         if (artifact.isPresent()) {
             final String sha256 = java.util.Objects.requireNonNull(pin.sha256());
             moved.put(pom.required(sha256), artifact.get().sha256());
@@ -204,7 +205,7 @@ public final class Update {
         }
         // Read before anything is written: a further build missing upstream refuses the whole move.
         for (final Pin.Also build : pin.also()) {
-            final Optional<Pin.Artifact> found = build.digests().artifact(web, version, env);
+            final Optional<Pin.Artifact> found = resolver.artifact(build.digests(), version);
             if (found.isEmpty()) {
                 throw Stop.refused(
                         pin.name() + "'s build " + build.key() + " has no digest for " + version);
@@ -233,7 +234,7 @@ public final class Update {
                 report.put(build.key() + ".url", address);
             }
         }
-        final Optional<String> image = pin.imageDigest(web, version);
+        final Optional<String> image = resolver.imageDigest(pin, version);
         if (image.isPresent()) {
             final String imageProperty = java.util.Objects.requireNonNull(pin.imageProperty());
             moved.put(pom.required(imageProperty), image.get());

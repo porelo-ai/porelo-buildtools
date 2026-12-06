@@ -315,7 +315,9 @@ public final class CheckPin {
                 named.getFirst(),
                 pin.property(),
                 (web, version, env) ->
-                        pin.digests().artifact(web, version, env).map(Pin.Artifact::sha256),
+                        new PinResolver(web, env)
+                                .artifact(pin.digests(), version)
+                                .map(Pin.Artifact::sha256),
                 "the pin " + pinName + "'s published digest",
                 pin.upstream() instanceof Release.Upstream.GithubReleases releases
                         ? List.of("", "v", releases.prefix())
