@@ -536,4 +536,14 @@ class CheckPackageNoticesTest {
         assertThat(err.toString(UTF_8)).contains("usage: check-package-notices");
         assertThat(packages.asked).isEmpty();
     }
+
+    @Test
+    void stopsUnansweredWhenTheBillIsNoCycloneDxBill(@TempDir Path dir) throws IOException {
+        for (final String json : List.of("{}", "{\"bomFormat\":\"SPDX\",\"components\":[]}")) {
+            final Result result = check(good().bill(json), dist(dir));
+
+            assertThat(result.code()).as(json).isEqualTo(Stop.UNANSWERED);
+            assertThat(result.err()).as(json).contains("not a CycloneDX bill");
+        }
+    }
 }

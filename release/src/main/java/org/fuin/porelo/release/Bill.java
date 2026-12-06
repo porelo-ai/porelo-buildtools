@@ -1,6 +1,7 @@
 package org.fuin.porelo.release;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -19,6 +20,8 @@ import org.cyclonedx.model.Component;
 import org.cyclonedx.model.License;
 import org.cyclonedx.model.LicenseChoice;
 import org.cyclonedx.parsers.JsonParser;
+import org.fuin.porelo.json.Json;
+import org.fuin.porelo.json.JsonException;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -68,6 +71,20 @@ public record Bill(Map<String, Component> components) {
      * @throws IllegalArgumentException if it is not a readable bill
      */
     static Bom parse(byte[] json) {
+        // The library takes {} or another format's JSON as a bill without components, which would
+        // pass as empty.
+        final Object document;
+        try {
+            document = Json.parse(new String(json, StandardCharsets.UTF_8));
+        } catch (JsonException ex) {
+            throw new IllegalArgumentException(
+                    "not a CycloneDX bill in JSON: " + ex.getMessage(), ex);
+        }
+        if (!(document instanceof Map<?, ?> fields)
+                || !"CycloneDX".equals(fields.get("bomFormat"))) {
+            throw new IllegalArgumentException(
+                    "not a CycloneDX bill in JSON: no bomFormat \"CycloneDX\"");
+        }
         try {
             return new JsonParser().parse(json);
         } catch (ParseException ex) {

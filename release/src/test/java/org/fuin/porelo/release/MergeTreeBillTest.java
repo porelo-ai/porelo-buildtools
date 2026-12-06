@@ -127,4 +127,14 @@ class MergeTreeBillTest {
                 .formatted(
                         out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
     }
+
+    @Test
+    void aTreeThatIsNoCycloneDxBillFailsAndLeavesThePackageBillAlone() throws IOException {
+        final String before = CompareBillsTest.bill(jar("adapter"));
+        final Path pkg = write(before);
+
+        assertThat(merge(pkg, write("{}"))).as(report()).isEqualTo(MergeTreeBill.FAILED);
+        assertThat(Files.readString(pkg)).isEqualTo(before);
+        assertThat(err.toString(StandardCharsets.UTF_8)).contains("not a CycloneDX bill");
+    }
 }

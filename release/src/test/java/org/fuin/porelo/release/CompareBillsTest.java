@@ -313,4 +313,21 @@ class CompareBillsTest {
                 + String.join(",", nested)
                 + "]}";
     }
+
+    @Test
+    void aBuiltBillThatIsNoCycloneDxBillIsUnanswered() throws IOException {
+        publish("/bill.json", bill(LIB));
+
+        assertThat(compare("{}")).as(report()).isEqualTo(CompareBills.UNANSWERED);
+        assertThat(report()).contains("not a CycloneDX bill");
+        assertThat(stdout()).doesNotContain("publishing");
+    }
+
+    @Test
+    void aPublishedBillOfAnotherFormatIsUnanswered() throws IOException {
+        publish("/bill.json", "{\"bomFormat\":\"SPDX\",\"components\":[]}");
+
+        assertThat(compare(bill(LIB))).as(report()).isEqualTo(CompareBills.UNANSWERED);
+        assertThat(stdout()).doesNotContain("publishing");
+    }
 }

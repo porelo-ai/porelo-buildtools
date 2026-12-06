@@ -1,0 +1,2 @@
+title: "Every command that reads a CycloneDX bill (compare-bills, merge-tree-bill, check-package-notices, add-component, add-fetched-cli) refuses JSON that is no such bill, `{}` and another bomFormat included, as unreadable, instead of reading it as a bill without components."
+type: fixed
