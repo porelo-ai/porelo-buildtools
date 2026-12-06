@@ -26,6 +26,9 @@ public final class UpstreamVersion {
     /** The question was answered, whatever the answer. */
     public static final int ANSWERED = 0;
 
+    /** A release must stand long enough for an early withdrawal or fix to appear. */
+    private static final Duration MINIMUM_AGE = Duration.ofDays(3);
+
     private final PrintStream out;
 
     private final PrintStream err;
@@ -102,7 +105,8 @@ public final class UpstreamVersion {
      * theirs to judge and waits for nothing, so it needs no age.
      *
      * <p>With no age from the caller or the pom, and no version named, it refuses, so a release is
-     * never taken the hour it appears by an age nobody wrote down.
+     * never taken the hour it appears by an age nobody wrote down. An age below three days is
+     * refused even when a version is named by hand.
      *
      * @param pom the module's pom
      * @param channel the channel or dist-tag named on the command line, or null for the pom's
@@ -111,8 +115,8 @@ public final class UpstreamVersion {
      *     for the CLI
      * @param minAge how old a release has to be, {@code 3d} or {@code 72h}, or null for the pom's
      *     {@code porelo.release.min-age}
-     * @return {@link #ANSWERED}, {@link Stop#REFUSED} when no age is given anywhere, or {@link
-     *     Stop#UNANSWERED}
+     * @return {@link #ANSWERED}, {@link Stop#REFUSED} when an age is missing or below three days,
+     *     or {@link Stop#UNANSWERED}
      */
     public int answer(
             Path pom,
@@ -123,6 +127,7 @@ public final class UpstreamVersion {
         return answer(pom, channel, named, pin, minAge, true);
     }
 
+    /** Keeps age checks ahead of any upstream request, including for a named version. */
     private int answer(
             Path pom,
             @Nullable String channel,
@@ -148,6 +153,18 @@ public final class UpstreamVersion {
                 return Stop.REFUSED;
             }
             final Duration age = bound == null ? null : Age.bound(bound);
+            if (age != null && age.compareTo(MINIMUM_AGE) < 0) {
+                final String source =
+                        minAge != null ? "--min-age" : Release.PREFIX + "min-age in " + pom;
+                err.println(
+                        "an age of '"
+                                + bound
+                                + "' is below the three days a release must stand before it is"
+                                + " taken (from "
+                                + source
+                                + "); write 3d or more");
+                return Stop.REFUSED;
+            }
             final String have = tracked.pinned();
             final String followed = channel != null ? channel : tracked.channel();
             final boolean byDigest = tracked.upstream().byDigest();

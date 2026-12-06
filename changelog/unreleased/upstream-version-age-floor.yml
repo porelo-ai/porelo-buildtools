@@ -1,0 +1,2 @@
+title: "`porelo-release upstream-version` refuses an age below three days from the command line or the pom with exit code 1 before asking upstream, even when a version is named by hand, and reports oversized ages as unreadable."
+type: changed

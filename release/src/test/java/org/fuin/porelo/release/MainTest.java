@@ -197,6 +197,22 @@ class MainTest {
                 .contains("--dry-run: nothing written");
     }
 
+    /** Prevents the command entry point from accepting a wait below the release age floor. */
+    @Test
+    void upstreamVersionRefusesAnAgeBelowThreeDays() {
+        final AgentRepository claude =
+                AgentRepository.claude(directory, "2.1.236", "1.0.0-SNAPSHOT");
+
+        assertThat(run("upstream-version", "--pom", claude.pom().toString(), "--min-age", "2d"))
+                .as("the command reports a refused age: %s", stderr())
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stdout()).as("a refused command has no answer").isEmpty();
+        assertThat(stderr())
+                .as("the command identifies the age, the floor and the option")
+                .contains("2d", "3d", "--min-age");
+        assertThat(asked).as("a refused age never asks upstream anything").isEmpty();
+    }
+
     @Test
     void addFetchedCliRecordsTheArtifactTheNamedPinsDigestNames() throws IOException {
         final String helper = "e".repeat(64);

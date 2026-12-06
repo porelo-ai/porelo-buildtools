@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashMap;
@@ -40,12 +41,12 @@ class UpstreamVersionTest {
         assertThat(stdout())
                 .isEqualTo(
                         """
-                pinned=2.1.236
-                upstream=2.1.267
-                source=channel stable
-                update=yes
-                major=same
-                """);
+                        pinned=2.1.236
+                        upstream=2.1.267
+                        source=channel stable
+                        update=yes
+                        major=same
+                        """);
     }
 
     @Test
@@ -250,14 +251,14 @@ class UpstreamVersionTest {
         assertThat(stdout())
                 .isEqualTo(
                         """
-                pinned=2.1.236
-                upstream=2.1.267
-                source=channel stable
-                update=no
-                major=same
-                published=2026-09-26T10:00:00Z
-                waiting=2026-09-29T10:00:00Z
-                """);
+                        pinned=2.1.236
+                        upstream=2.1.267
+                        source=channel stable
+                        update=no
+                        major=same
+                        published=2026-09-26T10:00:00Z
+                        waiting=2026-09-29T10:00:00Z
+                        """);
     }
 
     @Test
@@ -317,7 +318,8 @@ class UpstreamVersionTest {
                 claude.read("pom.xml")
                         .replace(
                                 "</properties>",
-                                "    <porelo.release.min-age>3d</porelo.release.min-age>\n    </properties>"));
+                                "    <porelo.release.min-age>3d</porelo.release.min-age>\n"
+                                        + "    </properties>"));
         final FakeWeb web =
                 new FakeWeb()
                         .serve(STABLE, "2.1.267")
@@ -473,6 +475,113 @@ class UpstreamVersionTest {
                 .as(report())
                 .isEqualTo(Stop.UNANSWERED);
         assertThat(stderr()).contains("3d or 72h");
+    }
+
+    /** Prevents callers from shortening the wait before a release can be taken. */
+    @Test
+    void refusesAnAgeBelowThreeDaysBeforeAskingUpstream() {
+        final AgentRepository claude =
+                AgentRepository.claude(directory, "2.1.236", "1.0.0-SNAPSHOT");
+
+        for (final String age : new String[] {"1d", "2d", "71h", "1h"}) {
+            out.reset();
+            err.reset();
+            assertThat(aged(claude, FakeWeb.untouchable(), age))
+                    .as("an age of %s is refused before upstream is read: %s", age, report())
+                    .isEqualTo(Stop.REFUSED);
+            assertThat(stdout()).as("a refused age has no answer").isEmpty();
+            assertThat(stderr())
+                    .as("the refusal names the age, the floor and the command line option")
+                    .contains(age, "3d", "--min-age");
+        }
+    }
+
+    /** Prevents a floor comparison from rejecting its boundary or a longer wait. */
+    @Test
+    void acceptsThreeDaysInEitherUnitAndLongerAges() {
+        final AgentRepository claude =
+                AgentRepository.claude(directory, "2.1.236", "1.0.0-SNAPSHOT");
+        final FakeWeb web =
+                new FakeWeb()
+                        .serve(STABLE, "2.1.267")
+                        .serve(
+                                AgentRepository.CLAUDE_RELEASES + "/2.1.267/manifest.json",
+                                "{\"buildDate\":\""
+                                        + NOW.instant().minus(Duration.ofDays(4))
+                                        + "\"}");
+
+        for (final String age : new String[] {"3d", "72h", "4d"}) {
+            out.reset();
+            err.reset();
+            assertThat(aged(claude, web, age))
+                    .as("an age of %s meets the floor: %s", age, report())
+                    .isEqualTo(UpstreamVersion.ANSWERED);
+            assertThat(stdout())
+                    .as("an old enough release remains an update")
+                    .contains("upstream=2.1.267\n", "update=yes\n", "published=")
+                    .doesNotContain("waiting=");
+            assertThat(stderr()).as("an accepted age needs no explanation").isEmpty();
+        }
+    }
+
+    /** Prevents a pom from bypassing the wait or hiding which setting needs correction. */
+    @Test
+    void refusesThePomsAgeBelowThreeDays() {
+        final AgentRepository claude =
+                AgentRepository.claude(directory, "2.1.236", "1.0.0-SNAPSHOT");
+        claude.write(
+                "pom.xml",
+                claude.read("pom.xml")
+                        .replace(
+                                "</properties>",
+                                "<porelo.release.min-age>2d</porelo.release.min-age></properties>"));
+
+        assertThat(aged(claude, FakeWeb.untouchable(), null)).as(report()).isEqualTo(Stop.REFUSED);
+        assertThat(stdout()).as("a refused pom age has no answer").isEmpty();
+        assertThat(stderr())
+                .as("the refusal identifies the pom setting and its file")
+                .contains("2d", "3d", "porelo.release.min-age", claude.pom().toString());
+    }
+
+    /** Prevents a named version from concealing an age setting below the floor. */
+    @Test
+    void aVersionNamedByHandStillRefusesAnAgeBelowThreeDays() {
+        final AgentRepository claude =
+                AgentRepository.claude(directory, "2.1.236", "1.0.0-SNAPSHOT");
+
+        assertThat(
+                        new UpstreamVersion(
+                                        stream(out), stream(err), FakeWeb.untouchable(), env, NOW)
+                                .answer(claude.pom(), null, "2.1.267", null, "2d"))
+                .as(report())
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stdout()).as("a named version with a refused age has no answer").isEmpty();
+        assertThat(stderr())
+                .as("a named version still identifies the incorrect age setting")
+                .contains("2d", "3d", "--min-age");
+    }
+
+    /** Prevents malformed or oversized ages from reaching upstream or escaping as crashes. */
+    @Test
+    void unreadableAndOversizedAgesRemainUnanswered() {
+        final AgentRepository claude =
+                AgentRepository.claude(directory, "2.1.236", "1.0.0-SNAPSHOT");
+
+        for (final String age :
+                new String[] {
+                    "3", "3w", "3.5d", "P3D", "9223372036854775808d", "9223372036854775807h"
+                }) {
+            out.reset();
+            err.reset();
+            assertThat(aged(claude, FakeWeb.untouchable(), age))
+                    .as("an unreadable age of %s is unanswered: %s", age, report())
+                    .isEqualTo(Stop.UNANSWERED);
+            assertThat(stdout()).as("an unreadable age has no answer").isEmpty();
+            assertThat(stderr())
+                    .as("the explanation gives readable units without a stack trace")
+                    .contains(age, "3d or 72h")
+                    .doesNotContain("Exception", "\tat ");
+        }
     }
 
     /** Noon on 2026-09-28. */

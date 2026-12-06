@@ -375,8 +375,9 @@ Each refusal names the file and the rule, and the exit code is 1. A missing, unr
 ## What `upstream-version` needs
 
 It needs an age: `--min-age`, or `porelo.release.min-age` in the pom. With neither, and no version named by hand, it
-refuses with exit code 1 and says how to give one. It sets no floor of its own: any positive age is taken, so the
-three days the agent repositories write are theirs, not the tool's.
+refuses with exit code 1 and says how to give one. An age below `3d` (or `72h`) is refused with exit code 1,
+from either the command line or the pom. Write whole numbers with `d` for days or `h` for hours. A version named
+by hand with `--upstream` needs no age, but an age written below the floor is still refused.
 
 ## What `check-releases` reads
 

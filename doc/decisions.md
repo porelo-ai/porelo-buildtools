@@ -102,4 +102,6 @@ is old enough, and none otherwise.
 
 A tool that picks an upstream version with no age given, by `--min-age` or by the pom's
 `porelo.release.min-age`, refuses with exit code 1 instead of taking a release the hour it appears; a version named by
-hand waits for nothing and needs none.
+hand waits for nothing and needs none. An age below three days is refused with exit code 1 as well, from either
+place and for a version named by hand too, since the wait is the reason for the rule; a tool sets the floor, not each
+pom.

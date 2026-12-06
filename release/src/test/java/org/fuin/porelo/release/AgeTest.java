@@ -32,6 +32,36 @@ class AgeTest {
                 .hasMessageContaining("positive one");
     }
 
+    /** The longest bound read is taken, so the cap refuses only what lies above it. */
+    @Test
+    void takesTheLongestBound() throws Stop {
+        assertThat(Age.bound("36500d")).isEqualTo(java.time.Duration.ofDays(36_500));
+    }
+
+    /** Prevents numeric overflow from escaping the normal unreadable-age refusal. */
+    @Test
+    void refusesBoundsTooLargeForTheirNumberOrDuration() {
+        for (final String age :
+                new String[] {
+                    "9223372036854775808d",
+                    "9223372036854775807d",
+                    "9223372036854775807h",
+                    "100000000000d",
+                    "36501d"
+                }) {
+            assertThatThrownBy(() -> Age.bound(age))
+                    .as("an oversized age of %s is refused as unreadable", age)
+                    .isInstanceOfSatisfying(
+                            Stop.class,
+                            stop ->
+                                    assertThat(stop.code())
+                                            .as("the parser keeps its refusal code")
+                                            .isEqualTo(Stop.REFUSED))
+                    .hasMessageContaining(age)
+                    .hasMessageContaining("3d or 72h");
+        }
+    }
+
     @Test
     void readsTheDatesUpstreamsWrite() throws Stop {
         assertThat(Age.published("2026-09-16T21:56:00Z", "x"))

@@ -21,6 +21,12 @@ public final class Age {
 
     private static final Pattern BOUND = Pattern.compile("(\\d+)([dh])");
 
+    /**
+     * The longest bound read: longer is no wait a person means, and its sums with a date would
+     * leave the range an instant can hold.
+     */
+    private static final Duration LONGEST = Duration.ofDays(36_500);
+
     private Age() {
         throw new UnsupportedOperationException("Utility class");
     }
@@ -30,19 +36,32 @@ public final class Age {
      *
      * @param text {@code 3d} or {@code 72h}
      * @return the bound
-     * @throws Stop refused when it is anything else, or zero
+     * @throws Stop refused when it is anything else, zero, or longer than 36500 days
      */
     public static Duration bound(String text) throws Stop {
         final Matcher matcher = BOUND.matcher(text.strip());
         if (!matcher.matches()) {
             throw Stop.refused("cannot read '" + text + "' as an age; write it as 3d or 72h");
         }
-        final long amount = Long.parseLong(matcher.group(1));
-        if (amount == 0) {
-            // Zero is "take it the moment it appears", which no caller may ask for.
-            throw Stop.refused("an age of '" + text + "' waits for nothing; write a positive one");
+        try {
+            final long amount = Long.parseLong(matcher.group(1));
+            if (amount == 0) {
+                // Zero is "take it the moment it appears", which no caller may ask for.
+                throw Stop.refused(
+                        "an age of '" + text + "' waits for nothing; write a positive one");
+            }
+            final Duration bound =
+                    "d".equals(matcher.group(2))
+                            ? Duration.ofDays(amount)
+                            : Duration.ofHours(amount);
+            if (bound.compareTo(LONGEST) > 0) {
+                throw Stop.refused(
+                        "an age of '" + text + "' is longer than 36500d; write it as 3d or 72h");
+            }
+            return bound;
+        } catch (NumberFormatException | ArithmeticException ex) {
+            throw Stop.refused("cannot read '" + text + "' as an age; write it as 3d or 72h", ex);
         }
-        return "d".equals(matcher.group(2)) ? Duration.ofDays(amount) : Duration.ofHours(amount);
     }
 
     /**
