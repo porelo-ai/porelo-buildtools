@@ -48,7 +48,9 @@ Checks:
 - that the built `.deb` and `.rpm` carry the project's version (`check-package-version`);
 - that the built `.deb` and `.rpm` carry the license texts of every third-party component of the deb's bill
   (`check-package-notices`);
-- that every page of a documentation chapter is in its navigation once and every link on it can be followed;
+- that every page of a documentation chapter is in its navigation once and every link on it can be followed, a link's
+  anchor included, which must name a heading, or an `id` or `name` attribute, on its target page
+  (`check-doc-site`);
 - that every Maven module has a README linking its submodules (`check-readmes`);
 - that an agent's pinned CLI, each artifact of it by its own pin, is the one its download names;
 - that no file outside the provider implementation names a cloud provider or its server types.

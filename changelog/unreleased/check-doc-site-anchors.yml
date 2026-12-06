@@ -1,0 +1,2 @@
+title: "`check-doc-site` refuses a link whose anchor names no heading on its target page, whether it points into another page or into the same one, and names the page, the line and the link; a heading's anchor is made as MkDocs' default table of contents makes it, and an `id` or `name` attribute counts too."
+type: changed
