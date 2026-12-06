@@ -51,12 +51,10 @@ final class RepositoryChecks {
         if (options == null) {
             return Usage.print(call.err(), "check-shared [FILES|DIRECTORIES]");
         }
-        return new CheckShared(call.out(), call.err())
-                .check(
-                        (options.positional().isEmpty()
-                                        ? List.of("AGENTS.md")
-                                        : options.positional())
-                                .stream().map(Path::of).toList());
+        final CheckShared check = new CheckShared(call.out(), call.err());
+        return options.positional().isEmpty()
+                ? check.checkRepository(Path.of(""))
+                : check.check(options.positional().stream().map(Path::of).toList());
     }
 
     static int checkCommits(List<String> rest, Invocation call) {

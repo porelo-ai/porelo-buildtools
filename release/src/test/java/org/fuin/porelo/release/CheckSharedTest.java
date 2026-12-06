@@ -258,6 +258,40 @@ class CheckSharedTest {
                 .contains("5 fault(s)");
     }
 
+    // Prevents a repository without AGENTS.md (porelo-parent) from having its shared files checked
+    // nowhere: the call that names nothing checks what the repository holds.
+    @Test
+    void checksTheSharedFilesARepositoryWithoutRulesHolds() throws IOException {
+        Files.writeString(directory.resolve(".editorconfig"), shared(), StandardCharsets.UTF_8);
+        pinned(sharedPinned());
+
+        assertThat(checkRepository()).as(stderr()).isEqualTo(0);
+        assertThat(stdout())
+                .contains(directory.resolve(".editorconfig") + " is the shared .editorconfig")
+                .contains(directory.resolve(PINNED) + " is the shared " + PINNED);
+    }
+
+    @Test
+    void refusesAChangedCopyInARepositoryWithoutRules() throws IOException {
+        Files.writeString(directory.resolve(".editorconfig"), shared(), StandardCharsets.UTF_8);
+        pinned(sharedPinned() + "#");
+
+        assertThat(checkRepository()).isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .contains(directory.resolve(PINNED) + ":")
+                .contains("differs from the shared " + PINNED);
+    }
+
+    // Prevents a call that checked nothing from passing as checked.
+    @Test
+    void cannotAnswerForARepositoryHoldingNoneOfTheSharedFiles() {
+        assertThat(checkRepository()).isEqualTo(Stop.UNANSWERED);
+        assertThat(stderr())
+                .contains("AGENTS.md")
+                .contains(".editorconfig")
+                .contains("porelo-fetch");
+    }
+
     @Test
     void refusesALinkInPlaceOfTheFolderOrOfOneInIt() throws IOException {
         pinned(sharedPinned());
@@ -751,6 +785,13 @@ class CheckSharedTest {
                         new PrintStream(out, true, StandardCharsets.UTF_8),
                         new PrintStream(err, true, StandardCharsets.UTF_8))
                 .check(java.util.List.of(file), directory);
+    }
+
+    private int checkRepository() {
+        return new CheckShared(
+                        new PrintStream(out, true, StandardCharsets.UTF_8),
+                        new PrintStream(err, true, StandardCharsets.UTF_8))
+                .checkRepository(directory);
     }
 
     private int check(List<Path> files, Path root) {

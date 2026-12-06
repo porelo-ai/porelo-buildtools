@@ -109,6 +109,42 @@ final class CheckShared {
     }
 
     /**
+     * Checks what a repository holds of the shared files when the call names none: its {@link
+     * #RULES} and its {@link #EDITORCONFIG} where each exists, and its {@link #FETCH} and its
+     * {@link SharedSkills#DIRECTORY} as {@link #check(List, Path)} always does.
+     *
+     * @param root the repository's root
+     * @return as {@link #check(List)}, and {@link Stop#UNANSWERED} when the repository holds none
+     *     of them, since then nothing was checked
+     */
+    int checkRepository(Path root) {
+        final List<Path> files = new ArrayList<>();
+        for (final String name : List.of(RULES, EDITORCONFIG)) {
+            final Path file = root.resolve(name);
+            if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                files.add(file);
+            }
+        }
+        if (files.isEmpty()
+                && !Files.exists(root.resolve(FETCH), LinkOption.NOFOLLOW_LINKS)
+                && !Files.exists(root.resolve(SharedSkills.DIRECTORY), LinkOption.NOFOLLOW_LINKS)) {
+            err.println(
+                    "nothing to check: "
+                            + root.toAbsolutePath().normalize()
+                            + " holds no "
+                            + RULES
+                            + ", no "
+                            + EDITORCONFIG
+                            + ", no "
+                            + FETCH
+                            + " and no "
+                            + SharedSkills.DIRECTORY);
+            return Stop.UNANSWERED;
+        }
+        return check(files, root);
+    }
+
+    /**
      * Checks every shared block in each file, and the repository's {@link #FETCH} if it holds it.
      *
      * @param files the files named

@@ -1,0 +1,2 @@
+title: "`check-shared` with no file checks what the repository holds of `AGENTS.md`, `.editorconfig`, the `porelo-fetch` folder and `.agents/skills`, so a repository without `AGENTS.md` has its shared files checked too; it still cannot answer (exit 2) when the repository holds none of them."
+type: changed
