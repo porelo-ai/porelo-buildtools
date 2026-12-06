@@ -180,6 +180,14 @@ The action sets `JAVA_HOME` and puts the pinned shfmt on the `PATH` for the job'
 checked out first, and finds `porelo-fetch` beside itself, so a repository copies no folder for it. Give the job
 `timeout-minutes` of its usual time plus 15, for the rule's waiting.
 
+On a Forgejo runner v13.2.0, the job's log shows the action's `Post` step failing with `symlink ../.agents/skills …
+.claude/skills: file exists`, and the job still succeeds. It fails because porelo-buildtools holds `.claude/skills` as
+a link: the message points to the runner creating that link over a copy it already made; the same action from a
+repository without the link runs its `Post` cleanly. After the failure the `Post` of the action's nested cache does
+not run. For `build-tool: maven` nothing is lost, since every cache of that path is restored and saved by steps of
+their own. For `build-tool: gradle` that nested cache is the Gradle libraries', so on such a runner it is restored but
+not saved by its `Post`.
+
 Inputs, each defaulting to what porelo-buildtools' own Build does:
 
 | Input | Choose it when |

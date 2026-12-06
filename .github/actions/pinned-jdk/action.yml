@@ -18,6 +18,11 @@
 # beside it through GITHUB_ACTION_PATH, never through the caller's checkout, and uses only what the runners of
 # GitHub and of Forgejo both set: GITHUB_ACTION_PATH, RUNNER_TEMP, GITHUB_SERVER_URL, github.token and the runner's
 # JAVA_HOME_25_X64, besides the job's own environment.
+#
+# Called remotely on a Forgejo runner (v13.2.0), the action's Post step fails creating the .claude/skills link this
+# repository holds, which the same action without the link does not; the nested cache's Post then does not run and the
+# job still succeeds. Only the Gradle libraries' cache has a Post here, so only build-tool gradle loses its save: see
+# doc/pinned-downloads.md.
 name: Pinned GraalVM
 description: Installs the GraalVM porelo-machines pins, checked against its digest, as JAVA_HOME for the rest of the job, and the pinned shfmt on the PATH.
 inputs:
