@@ -94,6 +94,24 @@ class MainTest {
         assertThat(run()).isEqualTo(2);
     }
 
+    /** Prevents dispatch from dropping the CPU baseline option before validation. */
+    @Test
+    void readsMarchFromTheCommandLine() {
+        assertThat(
+                        run(
+                                "check-linkage",
+                                "--declare",
+                                "libc.so.6=GLIBC:2.34",
+                                "--march",
+                                "unknown",
+                                "missing"))
+                .as("an unknown baseline is usage before any binary is read")
+                .isEqualTo(2);
+        assertThat(stderr())
+                .as("the command advertises the CPU baseline option")
+                .contains("usage: check-linkage", "--march x86-64");
+    }
+
     @Test
     void checkPackageNoticesIsDispatchedAndReadsTheDirectoryItIsGiven() {
         // An empty directory: the goal ran, and found no package rather than an unknown command.

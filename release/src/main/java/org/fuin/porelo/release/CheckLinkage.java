@@ -2,6 +2,7 @@ package org.fuin.porelo.release;
 
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,7 +28,7 @@ import org.jspecify.annotations.Nullable;
  * system supported: raising past it is a decision, not a build host's side effect.
  *
  * <p>Each binary is read with {@code readelf -d -V -W} in the C locale. A statically linked one
- * needs nothing.
+ * needs no shared libraries. With a CPU baseline, its embedded image requirements are checked too.
  */
 final class CheckLinkage {
 
@@ -56,6 +57,40 @@ final class CheckLinkage {
         String read(Path binary) throws IOException;
     }
 
+    /** Reads the first CPU requirement message without keeping the whole image in memory. */
+    @FunctionalInterface
+    interface CpuReader {
+
+        /** The chunked reader of the binary's embedded ASCII message. */
+        CpuReader IMAGE = CheckLinkage::readCpu;
+
+        /**
+         * Reads one image's CPU requirement message.
+         *
+         * @param binary the image
+         * @return the first message, or an empty string when no complete message exists
+         * @throws IOException when the image cannot be read
+         */
+        String read(Path binary) throws IOException;
+    }
+
+    /** CPU features allowed by each supported native-image architecture name. */
+    static final Map<String, Set<String>> BASELINES =
+            Map.of("x86-64", Set.of("CMOV", "CX8", "FXSR", "MMX", "SSE", "SSE2"));
+
+    /** Characters read at once while looking for the embedded ASCII message. */
+    static final int CPU_CHUNK_SIZE = 8192;
+
+    /** The longest requirement message read; a marker without its {@code ]} within it is none. */
+    static final int CPU_MESSAGE_LIMIT = 4096;
+
+    /** The literal prefix whose suffix must survive a read boundary. */
+    private static final String CPU_MARKER = "required by the image: [";
+
+    /** A complete embedded CPU requirement message. */
+    private static final Pattern REQUIRED =
+            Pattern.compile(Pattern.quote(CPU_MARKER) + "([^\\]]*)\\]");
+
     private static final Pattern NEEDED =
             Pattern.compile("\\(NEEDED\\)\\s+Shared library: \\[([^\\]]+)\\]");
 
@@ -75,6 +110,8 @@ final class CheckLinkage {
 
     private final ElfReader reader;
 
+    private final CpuReader cpuReader;
+
     /**
      * Reads the binaries with the real {@code readelf}.
      *
@@ -93,9 +130,22 @@ final class CheckLinkage {
      * @param reader what reads each binary
      */
     CheckLinkage(PrintStream out, PrintStream err, ElfReader reader) {
+        this(out, err, reader, CpuReader.IMAGE);
+    }
+
+    /**
+     * Reads linkage and CPU requirements with independent readers.
+     *
+     * @param out where the result goes
+     * @param err where a refusal goes
+     * @param reader what reads each binary's linkage
+     * @param cpuReader what reads each binary's CPU requirements
+     */
+    CheckLinkage(PrintStream out, PrintStream err, ElfReader reader, CpuReader cpuReader) {
         this.out = out;
         this.err = err;
         this.reader = reader;
+        this.cpuReader = cpuReader;
     }
 
     /**
@@ -127,17 +177,48 @@ final class CheckLinkage {
             Map<String, Declared> declared,
             Map<String, String> ceilings,
             boolean declaredOnly) {
+        return check(binaries, declared, ceilings, declaredOnly, null);
+    }
+
+    /**
+     * Checks every binary's linkage and, when declared, its CPU baseline.
+     *
+     * @param binaries the binaries the packages carry
+     * @param declared what the packages declare, by library
+     * @param ceilings the highest floor allowed, by prefix
+     * @param declaredOnly whether undeclared libraries are left to the package
+     * @param march a supported native-image architecture name, or null to skip CPU checks
+     * @return 0 when all checks pass, 1 for a refusal, or 2 when a binary cannot be read
+     */
+    int check(
+            List<Path> binaries,
+            Map<String, Declared> declared,
+            Map<String, String> ceilings,
+            boolean declaredOnly,
+            @Nullable String march) {
+        final Set<String> baseline = march == null ? null : BASELINES.get(march);
+        if (march != null && baseline == null) {
+            // A name without a baseline would skip the CPU half and still report it as checked.
+            throw new IllegalArgumentException("no CPU baseline for --march " + march);
+        }
         final List<String> problems = new ArrayList<>(ceilings(declared, ceilings));
         for (final Path binary : binaries) {
             final String readelf;
             try {
                 readelf = reader.read(binary);
+                problems.addAll(
+                        problems(binary.getFileName().toString(), readelf, declared, declaredOnly));
+                if (baseline != null) {
+                    problems.addAll(
+                            cpuProblems(
+                                    binary.getFileName().toString(),
+                                    cpuReader.read(binary),
+                                    baseline));
+                }
             } catch (IOException ex) {
                 err.println("could not read " + binary + ": " + ex.getMessage());
                 return Stop.UNANSWERED;
             }
-            problems.addAll(
-                    problems(binary.getFileName().toString(), readelf, declared, declaredOnly));
         }
         if (!problems.isEmpty()) {
             problems.forEach(problem -> err.println("FAIL  " + problem));
@@ -157,7 +238,8 @@ final class CheckLinkage {
                                                                 + one.getValue().prefix()
                                                                 + " "
                                                                 + one.getValue().floor())
-                                        .toList()));
+                                        .toList())
+                        + (march == null ? "" : "; CPU baseline " + march));
         return 0;
     }
 
@@ -289,6 +371,98 @@ final class CheckLinkage {
         return 0;
     }
 
+    /**
+     * Lists each CPU feature above the baseline, refusing an unreadable requirement message.
+     *
+     * @param name the binary's name for diagnostics
+     * @param binary the image bytes interpreted as Latin-1, or its extracted requirement message
+     * @param baseline the allowed CPU features
+     * @return one problem per extra feature, or one when the message is missing
+     */
+    static List<String> cpuProblems(String name, String binary, Set<String> baseline) {
+        final Matcher required = REQUIRED.matcher(binary);
+        if (!required.find()) {
+            return List.of(name + ": no required by the image: [...] message found");
+        }
+        final Set<String> features = new LinkedHashSet<>();
+        for (final String feature : required.group(1).split(",")) {
+            if (!feature.strip().isEmpty()) {
+                features.add(feature.strip());
+            }
+        }
+        if (features.isEmpty()) {
+            // An image built for any baseline names its features, so an empty list is no answer.
+            return List.of(
+                    name + ": the required by the image: [...] message names no CPU feature");
+        }
+        final List<String> problems = new ArrayList<>();
+        for (final String feature : features) {
+            if (!baseline.contains(feature)) {
+                problems.add(
+                        name + " requires " + feature + ", so a CPU without it cannot start it");
+            }
+        }
+        return problems;
+    }
+
+    /**
+     * Scans chunks, retaining only a possible marker suffix until the feature list begins.
+     *
+     * @param input the image bytes interpreted as Latin-1; the caller closes it
+     * @return the first complete requirement message, or an empty string if none exists or its list
+     *     does not end within {@link #CPU_MESSAGE_LIMIT} characters
+     * @throws IOException when reading fails
+     */
+    static String cpuMessage(Reader input) throws IOException {
+        final char[] chunk = new char[CPU_CHUNK_SIZE];
+        final StringBuilder window = new StringBuilder();
+        boolean found = false;
+        int searched = 0;
+        int count;
+        while ((count = input.read(chunk)) != -1) {
+            window.append(chunk, 0, count);
+            if (!found) {
+                final int start = window.indexOf(CPU_MARKER);
+                if (start < 0) {
+                    window.delete(0, Math.max(0, window.length() - CPU_MARKER.length() + 1));
+                    continue;
+                }
+                window.delete(0, start);
+                found = true;
+            }
+            final int end = window.indexOf("]", Math.max(CPU_MARKER.length(), searched));
+            if (end >= 0) {
+                return window.substring(0, end + 1);
+            }
+            if (window.length() > CPU_MESSAGE_LIMIT) {
+                // No list is this long; reading on would pull the rest of the image into memory.
+                return "";
+            }
+            searched = window.length();
+        }
+        return "";
+    }
+
+    /**
+     * Opens the binary as Latin-1 so ASCII markers retain their byte positions.
+     *
+     * @param binary the image
+     * @return its first complete CPU requirement message, or an empty string
+     * @throws IOException when the binary cannot be read
+     */
+    private static String readCpu(Path binary) throws IOException {
+        try (Reader input = Files.newBufferedReader(binary, StandardCharsets.ISO_8859_1)) {
+            return cpuMessage(input);
+        }
+    }
+
+    /**
+     * Reads linkage in the C locale, its errors merged into the text the patterns read.
+     *
+     * @param binary the binary
+     * @return its readelf output
+     * @throws IOException when the binary or readelf cannot be read
+     */
     private static String readelf(Path binary) throws IOException {
         if (!Files.isRegularFile(binary)) {
             throw new IOException("no such file");

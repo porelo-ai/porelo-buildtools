@@ -483,15 +483,29 @@ porelo-release check-linkage --declare libc.so.6=GLIBC:2.34 --declare libz.so.1=
     --ceiling GLIBC=2.41 apps/app/target/porelo daemon/target/porelod
 ```
 
+An agent package's call adds `--march x86-64`, to hold its image to the oldest x86-64 CPU as well.
+
 jdeb and the rpm plugin do not read a binary to find what it links against, so the floor is written in the packages
 and this holds it to the binaries. Refused, each named:
 
 - **a library a binary needs that no `--declare` names**;
 - **a symbol version above the declared floor**: installable, then not startable on a system at the floor;
 - **a declared floor above its `--ceiling`**, the oldest system supported, so dropping one is a decision;
+- **a CPU feature above the declared baseline (`--march x86-64`)**, or no embedded `required by the image: [...]` message;
 - **`readelf` output that names no library and is not a static binary's**, a `readelf` that failed.
 
-A statically linked binary, `static-pie` included, needs nothing and passes.
+A statically linked binary, `static-pie` included, needs no shared libraries; with `--march`, its CPU requirements
+are still checked.
+
+**`--march x86-64`** allows only `CMOV`, `CX8`, `FXSR`, `MMX`, `SSE` and `SSE2` in the image's first
+`required by the image: [...]` message. Every feature outside that set is refused and named with the binary.
+Checking only for "no v3" would accept a v2 image that cannot start on a CPU without SSE4.2. The reader scans
+in chunks and requires a complete message that names at least one feature and closes its list within 4096
+characters. Without `--march`, no CPU check runs.
+
+Exit 0 confirms the checks passed and names the CPU baseline when given. Exit 1 names every failed check;
+an unknown `--march` name is the usage line (exit 2, as for every wrong call) and no binary is read. Exit 2
+also means a binary could not be read.
 
 **`--declared-only`** is for a package that derives its dependencies from its binaries, as one built with
 `dpkg-shlibdeps` does:

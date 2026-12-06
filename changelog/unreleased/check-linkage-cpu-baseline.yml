@@ -1,0 +1,2 @@
+title: "`check-linkage --march x86-64` checks each native image's embedded CPU requirements against the six baseline features and refuses extra features or a missing message, including in statically linked images."
+type: added

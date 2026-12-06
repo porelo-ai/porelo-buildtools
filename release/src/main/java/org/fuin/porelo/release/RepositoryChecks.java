@@ -129,7 +129,8 @@ final class RepositoryChecks {
         return rest.size() > 2
                 ? Usage.print(
                         call.err(),
-                        "check-doc-site [DOC DIRECTORY, default doc] [MKDOCS FILE, default mkdocs.yml]")
+                        "check-doc-site [DOC DIRECTORY, default doc] [MKDOCS FILE, default"
+                                + " mkdocs.yml]")
                 : new CheckDocSite(call.out(), call.err())
                         .check(
                                 Path.of(rest.isEmpty() ? "doc" : rest.getFirst()),
@@ -210,14 +211,26 @@ final class RepositoryChecks {
                 .check(positional.get(0), Path.of(positional.get(1)), pattern, required);
     }
 
+    /** Parses linkage arguments with an injectable ELF reader and the real CPU reader. */
     static int checkLinkage(
             List<String> rest, PrintStream out, PrintStream err, CheckLinkage.ElfReader reader) {
+        return checkLinkage(rest, out, err, reader, CheckLinkage.CpuReader.IMAGE);
+    }
+
+    /** Parses linkage arguments before either reader can open a binary. */
+    static int checkLinkage(
+            List<String> rest,
+            PrintStream out,
+            PrintStream err,
+            CheckLinkage.ElfReader reader,
+            CheckLinkage.CpuReader cpuReader) {
         final java.util.Map<String, CheckLinkage.Declared> declared =
                 new java.util.LinkedHashMap<>();
         final java.util.Map<String, String> ceilings = new java.util.LinkedHashMap<>();
         final List<Path> binaries = new java.util.ArrayList<>();
         boolean wrong = false;
         boolean declaredOnly = false;
+        String march = null;
         for (int at = 0; at < rest.size() && !wrong; at++) {
             final String argument = rest.get(at);
             if ("--declared-only".equals(argument)) {
@@ -229,6 +242,8 @@ final class RepositoryChecks {
                 if (one != null) {
                     declared.put(one.getKey(), one.getValue());
                 }
+            } else if ("--march".equals(argument) && at + 1 < rest.size()) {
+                march = rest.get(++at);
             } else if ("--ceiling".equals(argument)
                     && at + 1 < rest.size()
                     && rest.get(at + 1).matches("[A-Z]+=[0-9]+(\\.[0-9]+)*")) {
@@ -240,12 +255,14 @@ final class RepositoryChecks {
                 wrong = true;
             }
         }
-        if (wrong || declared.isEmpty() || binaries.isEmpty()) {
+        final boolean unknownMarch = march != null && !CheckLinkage.BASELINES.containsKey(march);
+        if (wrong || unknownMarch || declared.isEmpty() || binaries.isEmpty()) {
             return Usage.print(
                     err,
                     "check-linkage [--declared-only] --declare LIBRARY=PREFIX:FLOOR..."
-                            + " [--ceiling PREFIX=VERSION]... BINARY...");
+                            + " [--ceiling PREFIX=VERSION]... [--march x86-64] BINARY...");
         }
-        return new CheckLinkage(out, err, reader).check(binaries, declared, ceilings, declaredOnly);
+        return new CheckLinkage(out, err, reader, cpuReader)
+                .check(binaries, declared, ceilings, declaredOnly, march);
     }
 }
