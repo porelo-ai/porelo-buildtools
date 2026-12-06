@@ -559,9 +559,9 @@ class CheckFetchesTest {
         assertThat(errors()).contains("build/generated.sh:1: bare curl");
     }
 
-    // Prevents a folder that is no git checkout from being searched as if everything were tracked.
+    // Prevents a bare fetch in an unpacked source archive, which has no .git, from going unfound.
     @Test
-    void cannotAnswerOutsideAGitCheckout() throws IOException {
+    void findsAFetchOutsideAGitCheckout() throws IOException {
         write(".github/workflows/w.yml", "run: curl x\n");
         repository("hosts: []\n");
 
@@ -571,8 +571,10 @@ class CheckFetchesTest {
                                 new PrintStream(err, true, StandardCharsets.UTF_8))
                         .check(dir);
 
-        assertThat(code).isEqualTo(Stop.UNANSWERED);
-        assertThat(errors()).contains("is not a git checkout");
+        assertThat(code).isEqualTo(Stop.REFUSED);
+        assertThat(errors())
+                .contains(".github/workflows/w.yml:1: bare ")
+                .doesNotContain("git checkout");
     }
 
     // Prevents a git that fails from reading as a repository with nothing tracked.
@@ -590,5 +592,25 @@ class CheckFetchesTest {
 
         assertThat(code).isEqualTo(Stop.UNANSWERED);
         assertThat(errors()).contains("git ls-files");
+    }
+
+    /** Prevents a folder without .git, such as an unpacked source archive, from going unread. */
+    @Test
+    void readsEveryFileButBuildOutputWhereThereIsNoCheckout() throws IOException {
+        write("scripts/get.sh", "echo marker\n");
+        write("build/tools.sh", "echo marker\n");
+        write("target/made.sh", "echo marker\n");
+        write("build/target/made.sh", "echo marker\n");
+        write("module/build/made.sh", "echo marker\n");
+        write("node_modules/tool/run.sh", "echo marker\n");
+
+        assertThat(CheckFetches.repositoryFiles(dir))
+                .extracting(path -> dir.relativize(path).toString().replace('\\', '/'))
+                .contains("scripts/get.sh", "build/tools.sh")
+                .doesNotContain(
+                        "target/made.sh",
+                        "build/target/made.sh",
+                        "module/build/made.sh",
+                        "node_modules/tool/run.sh");
     }
 }

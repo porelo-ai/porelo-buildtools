@@ -142,9 +142,10 @@ Let through:
   is any other program given directly. A function handed to `pinned_retry` is not looked into: a `curl` inside a
   function of a repository script is a bare `curl` there and needs an `exempt:` entry for that script.
 
-Only files git tracks are searched (`git ls-files`), so ignored output such as `build/` or `target/` and a
-Containerfile in it is never read; outside a git checkout, or when git fails, the command ends unanswered (exit 2)
-and says why.
+In a git checkout only files git tracks are searched (`git ls-files`), so ignored output such as `target/` and a
+Containerfile in it is never read; when git fails, the command ends unanswered (exit 2) and says why. A folder
+without `.git`, such as an unpacked source archive, is searched by every file but build output, as check-citations
+reads it: `target/`, `build/` below the top, `.git/`, `.idea/`, `.dart_tool/`, `node_modules/` and `.gradle/`.
 
 It also reads every pin a checkout holds, all but the definitions, which need a build, so a pin that names nothing is
 refused in a pull request and not first by the publish that copies it.

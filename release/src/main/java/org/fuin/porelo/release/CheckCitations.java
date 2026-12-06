@@ -314,7 +314,14 @@ final class CheckCitations {
         return pattern.matcher(text).replaceAll(found -> " ".repeat(found.group().length()));
     }
 
-    private static boolean generated(Path root, Path path) {
+    /**
+     * Whether a path lies in build output, tool state or git's own folder, which no person writes.
+     *
+     * @param root the repository
+     * @param path a path in it
+     * @return whether it is left out of a search
+     */
+    static boolean generated(Path root, Path path) {
         final String name = "/" + relative(root, path);
         return GENERATED.stream().anyMatch(name::contains);
     }

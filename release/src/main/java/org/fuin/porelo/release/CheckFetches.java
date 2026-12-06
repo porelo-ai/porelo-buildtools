@@ -103,7 +103,7 @@ public final class CheckFetches {
      * @param err where each finding and each fault is reported
      */
     public CheckFetches(PrintStream out, PrintStream err) {
-        this(out, err, CheckFetches::gitTracked);
+        this(out, err, CheckFetches::repositoryFiles);
     }
 
     CheckFetches(PrintStream out, PrintStream err, CheckProviders.TrackedFiles tracked) {
@@ -114,13 +114,22 @@ public final class CheckFetches {
 
     private final CheckProviders.TrackedFiles tracked;
 
-    // Only what git tracks is searched: output a build leaves is no part of the repository, and a
-    // folder that is no checkout has no answer.
-    static List<Path> gitTracked(Path root) throws IOException {
-        if (!Files.exists(root.resolve(".git"))) {
-            throw new IOException(root + " is not a git checkout");
+    // A checkout is read by what git tracks; a folder without .git, such as an unpacked source
+    // archive, by every file but build output, as check-citations reads it. The top build/ holds
+    // the repository's own scripts and is searched, all but the output below it.
+    static List<Path> repositoryFiles(Path root) throws IOException {
+        final List<Path> files = CheckCitations.committed(root);
+        if (Files.exists(root.resolve(".git"))) {
+            return files;
         }
-        return CheckCitations.committed(root);
+        final Path scripts = root.resolve("build");
+        return files.stream()
+                .filter(
+                        path ->
+                                path.startsWith(scripts)
+                                        ? !CheckCitations.generated(scripts, path)
+                                        : !CheckCitations.generated(root, path))
+                .toList();
     }
 
     /**
@@ -192,9 +201,9 @@ public final class CheckFetches {
             }
         } catch (IOException ex) {
             err.println(
-                    "::error::check-fetches: cannot list the files git tracks in "
+                    "::error::check-fetches: cannot list the files in "
                             + root
-                            + " (git ls-files): "
+                            + ": "
                             + ex.getMessage());
             return Stop.UNANSWERED;
         }

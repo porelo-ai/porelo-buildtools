@@ -1,0 +1,2 @@
+title: "check-fetches searches a folder without .git, such as an unpacked source archive, by every file but build output, the top build/ folder's scripts included, instead of refusing to search it; a git checkout is still read by the files git tracks."
+type: changed
