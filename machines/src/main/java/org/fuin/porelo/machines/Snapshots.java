@@ -111,16 +111,33 @@ public final class Snapshots {
         // The toolchain comes with this tooling, so a snapshot has it whether or not a checkout
         // proves it.
         final String musl = SnapshotRecipe.muslInstaller();
-        final java.nio.file.Path archive = repo == null ? null : archiveOf(repo);
         // Asked before anything is rented: a snapshot already made from what this one would be
         // made from is the image a leg boots, and building it again only bills.
         final String inputs = SnapshotRecipe.inputs(os);
         if (unlessCurrent && SnapshotRecipe.current(machines, os, inputs)) {
             return new Renewal(false, inputs);
         }
-        final long taken =
-                builder.build(machines, os, Kind.AMD64_SNAPSHOT, types, credential, archive, musl);
-        machines.pruneSnapshots(os, taken);
+        // Made only for a build, and gone after it: the tar is the whole checkout's source.
+        final java.nio.file.Path archive = repo == null ? null : archiveOf(repo);
+        try {
+            final long taken =
+                    builder.build(
+                            machines, os, Kind.AMD64_SNAPSHOT, types, credential, archive, musl);
+            machines.pruneSnapshots(os, taken);
+        } catch (Throwable ex) {
+            // An Error too: the tar is gone whatever ends the build.
+            if (archive != null) {
+                try {
+                    java.nio.file.Files.deleteIfExists(archive);
+                } catch (IOException gone) {
+                    ex.addSuppressed(gone);
+                }
+            }
+            throw ex;
+        }
+        if (archive != null) {
+            java.nio.file.Files.deleteIfExists(archive);
+        }
         return new Renewal(true, inputs);
     }
 
@@ -131,27 +148,36 @@ public final class Snapshots {
      * here, which is what somebody testing a change needs.
      *
      * @param root The repository.
-     * @return A temporary tar, which the caller may leave for the system to clean up.
-     * @throws IOException If it cannot be made.
+     * @return A temporary tar, which the caller deletes.
+     * @throws IOException If it cannot be made; nothing of it is left then.
      */
     private static java.nio.file.Path archiveOf(java.nio.file.Path root) throws IOException {
         final java.nio.file.Path archive =
                 java.nio.file.Files.createTempFile("porelo-tree", ".tar");
-        final Process tar =
-                new ProcessBuilder("git", "archive", "--format=tar", "HEAD")
-                        .directory(root.toFile())
-                        .redirectOutput(archive.toFile())
-                        .redirectError(ProcessBuilder.Redirect.INHERIT)
-                        .start();
+        Process tar = null;
+        boolean made = false;
         try {
+            tar =
+                    new ProcessBuilder("git", "archive", "--format=tar", "HEAD")
+                            .directory(root.toFile())
+                            .redirectOutput(archive.toFile())
+                            .redirectError(ProcessBuilder.Redirect.INHERIT)
+                            .start();
             if (tar.waitFor() != 0) {
                 throw new IOException("could not archive the working tree at " + root);
             }
+            made = true;
+            return archive;
         } catch (InterruptedException ex) {
+            // git would go on writing into a file about to go.
+            tar.destroyForcibly();
             Thread.currentThread().interrupt();
             throw new IOException("interrupted archiving the working tree", ex);
+        } finally {
+            if (!made) {
+                java.nio.file.Files.deleteIfExists(archive);
+            }
         }
-        return archive;
     }
 
     /** Which stock image each operating system starts from. */

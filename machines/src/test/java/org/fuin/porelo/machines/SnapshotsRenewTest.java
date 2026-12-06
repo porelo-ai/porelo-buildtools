@@ -1,11 +1,15 @@
 package org.fuin.porelo.machines;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Prevents a snapshot built and billed again, or a prune that removes the one just built, below the
@@ -81,5 +85,104 @@ class SnapshotsRenewTest {
                         "current fedora",
                         "build fedora " + Kind.AMD64_SNAPSHOT,
                         "prune fedora keeping 42");
+    }
+
+    /** A repository with one commit, made without the caller's git configuration. */
+    private static Path repository(Path dir) throws IOException, InterruptedException {
+        Files.writeString(dir.resolve("file.txt"), "marker\n");
+        for (final List<String> command :
+                List.of(
+                        List.of("git", "init", "-q"),
+                        List.of("git", "add", "file.txt"),
+                        List.of(
+                                "git",
+                                "-c",
+                                "user.name=test",
+                                "-c",
+                                "user.email=test@example.org",
+                                "commit",
+                                "-q",
+                                "-m",
+                                "one"))) {
+            final ProcessBuilder builder =
+                    new ProcessBuilder(command).directory(dir.toFile()).inheritIO();
+            builder.environment().put("GIT_CONFIG_GLOBAL", "/dev/null");
+            builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
+            assertThat(builder.start().waitFor()).as(String.join(" ", command)).isZero();
+        }
+        return dir;
+    }
+
+    /** Prevents each snapshot run from leaving the working tree's tar in the temporary folder. */
+    @Test
+    void theArchiveIsGoneAfterItsBuild(@TempDir Path dir) throws Exception {
+        final Snapshotting machines = new Snapshotting(false);
+        final List<Path> archives = new ArrayList<>();
+
+        Snapshots.renew(
+                machines,
+                "ubuntu",
+                List.of(),
+                KEY,
+                repository(dir),
+                false,
+                (on, os, kind, types, credential, archive, musl) -> {
+                    assertThat(archive).as("the builder gets the archive").isNotNull();
+                    assertThat(archive).as("the archive is there while it builds").exists();
+                    archives.add(archive);
+                    return 42L;
+                });
+
+        assertThat(archives).hasSize(1);
+        assertThat(archives.get(0)).as("the archive is gone after the build").doesNotExist();
+    }
+
+    /** Prevents a failed build from leaving its archive behind. */
+    @Test
+    void aFailedBuildLeavesNoArchive(@TempDir Path dir) throws Exception {
+        final Snapshotting machines = new Snapshotting(false);
+        final List<Path> archives = new ArrayList<>();
+        final Path repo = repository(dir);
+
+        assertThatThrownBy(
+                        () ->
+                                Snapshots.renew(
+                                        machines,
+                                        "ubuntu",
+                                        List.of(),
+                                        KEY,
+                                        repo,
+                                        false,
+                                        (on, os, kind, types, credential, archive, musl) -> {
+                                            archives.add(archive);
+                                            throw new IOException("the build failed");
+                                        }))
+                .isInstanceOf(IOException.class)
+                .hasMessage("the build failed");
+
+        assertThat(archives).hasSize(1);
+        assertThat(archives.get(0)).as("a failed build removes the archive").doesNotExist();
+        assertThat(machines.done)
+                .as("a failed build prunes nothing")
+                .doesNotContain("prune ubuntu keeping 42");
+    }
+
+    /** Prevents a current snapshot from archiving a tree it never sends. */
+    @Test
+    void aCurrentSnapshotMakesNoArchive(@TempDir Path dir) throws IOException {
+        final Snapshotting machines = new Snapshotting(true);
+
+        final Snapshots.Renewal renewal =
+                Snapshots.renew(
+                        machines,
+                        "ubuntu",
+                        List.of(),
+                        KEY,
+                        dir.resolve("no-repository"),
+                        true,
+                        building(machines));
+
+        assertThat(renewal.built()).as("a current snapshot is not built").isFalse();
+        assertThat(machines.done).containsExactly("current ubuntu");
     }
 }

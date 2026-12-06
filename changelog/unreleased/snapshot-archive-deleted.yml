@@ -1,0 +1,2 @@
+title: "snapshot --repo makes the working tree's archive only when it builds and deletes it after the build, failed or not, instead of leaving a porelo-tree tar in the temporary folder on every run."
+type: fixed
