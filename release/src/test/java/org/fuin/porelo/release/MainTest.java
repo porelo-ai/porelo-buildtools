@@ -95,6 +95,14 @@ class MainTest {
     }
 
     @Test
+    void checkPackageNoticesIsDispatchedAndReadsTheDirectoryItIsGiven() {
+        // An empty directory: the goal ran, and found no package rather than an unknown command.
+        assertThat(run("check-package-notices", "porelo-agent-claude", directory.toString()))
+                .isEqualTo(Stop.UNANSWERED);
+        assertThat(stderr()).contains("no porelo-agent-claude .deb and .rpm in");
+    }
+
+    @Test
     void checkCommitsWithoutOneRangeIsAUsageErrorAndNotAPass() {
         // A workflow that lost its range must not read as a range with nothing wrong in it.
         assertThat(run("check-commits")).isEqualTo(2);

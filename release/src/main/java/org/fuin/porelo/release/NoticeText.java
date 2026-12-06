@@ -24,7 +24,8 @@ final class NoticeText {
     static final Pattern NAME =
             Pattern.compile("(?i)(.*[-_.])?(licen[cs]es?|notices?|copying)([-_.].*)?");
 
-    private static final String RULE = "=".repeat(78);
+    /** The line a section's heading stands between, and its reader looks for. */
+    static final String RULE = "=".repeat(78);
 
     /** One license text and where it comes from. */
     record Text(String origin, String body) {}

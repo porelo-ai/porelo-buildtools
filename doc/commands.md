@@ -7,7 +7,7 @@ Every command of the build tools in detail: what it reads, what it refuses and w
 | Artifact | Commands |
 |---|---|
 | `porelo-machines` | `sweep`, `snapshot`, `acceptance`, `lease`, `jdk`, `musl` |
-| `porelo-release` | `check-actions`, `check-workflows`, `check-shared`, `check-citations`, `check-commits`, `check-doc-site`, `check-readmes`, `check-releases`, `check-deploy`, `check-linkage`, `check-snapshot-filter`, `check-upstream-snapshots`, `check-package-version`, `third-party-notices`, `prune-snapshots`, `prune-folders`, `pinned-mirror`, `check-fetches`, `check-pin`, `check-providers`, `add-fetched-cli`, `compare-bills`, `update`, … |
+| `porelo-release` | `check-actions`, `check-workflows`, `check-shared`, `check-citations`, `check-commits`, `check-doc-site`, `check-readmes`, `check-releases`, `check-deploy`, `check-linkage`, `check-snapshot-filter`, `check-upstream-snapshots`, `check-package-version`, `check-package-notices`, `third-party-notices`, `prune-snapshots`, `prune-folders`, `pinned-mirror`, `check-fetches`, `check-pin`, `check-providers`, `add-fetched-cli`, `compare-bills`, `update`, … |
 | `porelo-json` | none: the JSON reader and writer `porelo-release` and `porelo-machines` share, and `porelo`'s `dist/package-check` reads |
 
 See [test machines](machines.md) for requests by kind, credentials, and cleanup.
@@ -46,6 +46,8 @@ Checks:
   (`check-deploy`);
 - that native binaries need no newer C library or zlib than their packages declare (`check-linkage`);
 - that the built `.deb` and `.rpm` carry the project's version (`check-package-version`);
+- that the built `.deb` and `.rpm` carry the license texts of every third-party component of the deb's bill
+  (`check-package-notices`);
 - that every page of a documentation chapter is in its navigation once and every link on it can be followed;
 - that every Maven module has a README linking its submodules (`check-readmes`);
 - that an agent's pinned CLI, each artifact of it by its own pin, is the one its download names;
@@ -515,6 +517,34 @@ Both must carry the project's version as the packaging promises:
 
 Refused, each named: a deb of another name or version, and an rpm whose name, version or release differs, such as the
 timestamp release the rpm plugin gives a snapshot unless told not to.
+
+## What `check-package-notices` reads
+
+The newest `.deb` and `.rpm` of a name in a directory, with `dpkg-deb`, `tar`, `rpm2cpio`, `cpio` and `rpm`:
+
+```
+porelo-release check-package-notices porelo-agent-claude target [--own GROUP:ARTIFACT-REGEX] \
+    [--require GROUP:ARTIFACT]...
+```
+
+It holds, from the packages themselves:
+
+- the rpm lists `/usr/share/licenses/NAME/THIRD-PARTY-NOTICES` among its license files;
+- that file has the SHA-256 of the deb's `./usr/share/doc/NAME/THIRD-PARTY-NOTICES`, so a mapping that drops or
+  replaces it in one package shows;
+- the deb's file has a section for each Maven component of the deb's own bill (`./usr/share/porelo/sbom/NAME.cdx.json`)
+  whose `group:name` does not match `--own` (default `org\.fuin\.porelo:.*`, matched as `third-party-notices --own`
+  is); a section of a classifier's jar counts for a component the bill names without one, a component the bill names
+  with a classifier needs its own section, and a later version's section counts for none;
+- the file is UTF-8 text and has a section `GraalVM runtime VERSION`;
+- every Maven component of the bill names its group, name and version;
+- the bill holds each Maven component `--require` names, so a bill that silently lost a shipped component is refused
+  although every section it still asks for is there.
+
+A section's heading is read by the rule `third-party-notices` writes it between, so the two cannot drift apart. Exit 0
+when every claim holds, with one `OK` line naming both packages; 1 with one `FAIL` line per problem of both packages,
+a bill without a third-party Maven component included; 2 when a package, its bill or a tool is missing or cannot be
+read, and for wrong arguments.
 
 ## What `third-party-notices` writes
 

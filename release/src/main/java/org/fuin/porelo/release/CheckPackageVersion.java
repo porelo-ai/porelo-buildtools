@@ -2,15 +2,10 @@ package org.fuin.porelo.release;
 
 import java.io.IOException;
 import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
 
 /**
  * Whether the {@code .deb} and the {@code .rpm} a build made carry the project's version, read from
@@ -33,12 +28,12 @@ final class CheckPackageVersion {
                 new PackageMetadata() {
                     @Override
                     public String debField(Path deb, String field) throws IOException {
-                        return run("dpkg-deb", "-f", deb.toString(), field);
+                        return Tools.run("dpkg-deb", "-f", deb.toString(), field);
                     }
 
                     @Override
                     public String rpmFields(Path rpm) throws IOException {
-                        return run(
+                        return Tools.run(
                                 "rpm",
                                 "-qp",
                                 "--queryformat",
@@ -111,8 +106,8 @@ final class CheckPackageVersion {
         final Optional<Path> deb;
         final Optional<Path> rpm;
         try {
-            deb = newest(directory, name + "_", ".deb");
-            rpm = newest(directory, name + "-", ".rpm");
+            deb = Tools.newest(directory, name + "_", ".deb");
+            rpm = Tools.newest(directory, name + "-", ".rpm");
         } catch (IOException ex) {
             err.println("could not list " + directory + ": " + ex.getMessage());
             return Stop.UNANSWERED;
@@ -187,48 +182,5 @@ final class CheckPackageVersion {
         return project.endsWith("-SNAPSHOT")
                 ? project.replaceFirst("-SNAPSHOT$", "~snapshot." + run)
                 : project;
-    }
-
-    private static Optional<Path> newest(Path directory, String prefix, String suffix)
-            throws IOException {
-        try (Stream<Path> files = Files.list(directory)) {
-            return files.filter(
-                            file ->
-                                    file.getFileName().toString().startsWith(prefix)
-                                            && file.getFileName().toString().endsWith(suffix))
-                    .max(Comparator.comparingLong(file -> file.toFile().lastModified()));
-        }
-    }
-
-    private static String run(String... command) throws IOException {
-        final ProcessBuilder builder = new ProcessBuilder(command);
-        builder.environment().put("LC_ALL", "C");
-        // To files rather than pipes: reading a pipe to its end would wait out a hang, not the
-        // timeout. rpm warns on stderr about a database a query of a package file does not need.
-        final Path output = Files.createTempFile("package-version", ".out");
-        final Path errors = Files.createTempFile("package-version", ".err");
-        try {
-            final Process process =
-                    builder.redirectOutput(output.toFile()).redirectError(errors.toFile()).start();
-            if (!process.waitFor(30, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                throw new IOException(List.of(command) + " did not finish within 30 seconds");
-            }
-            final String text = Files.readString(output, StandardCharsets.UTF_8);
-            if (process.exitValue() != 0) {
-                throw new IOException(
-                        List.of(command)
-                                + ": "
-                                + text
-                                + Files.readString(errors, StandardCharsets.UTF_8));
-            }
-            return text;
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted", ex);
-        } finally {
-            Files.deleteIfExists(output);
-            Files.deleteIfExists(errors);
-        }
     }
 }

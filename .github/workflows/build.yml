@@ -74,6 +74,23 @@ jobs:
               id: jdk
               uses: ./.github/actions/pinned-jdk
 
+            # The notices check's test builds a deb and an rpm and reads them with the real tools, and fails here when one
+            # is missing rather than skip. Fetched only where the runner's image lacks one, so a pin never downgrades it.
+            - name: The tools the package tests build and read with
+              id: package-tools
+              run: |
+                  set -eu
+                  for tool in dpkg-deb tar cpio rpm rpm2cpio rpmbuild; do
+                      command -v "$tool" > /dev/null || { echo "missing=yes" >> "$GITHUB_OUTPUT"; exit 0; }
+                  done
+
+            - if: steps.package-tools.outputs.missing == 'yes'
+              uses: ./.github/actions/porelo-fetch/packages
+              with:
+                  packages: |
+                      rpm=6.0.1-1build1
+                      rpm2cpio=6.0.1-1build1
+
             # -s settings.xml so a developer's own ~/.m2/settings.xml cannot be what makes a build work here.
             # It is also where porelo's snapshot libraries come from.
             # A limit of its own, below the job's, so the Maven repository is still kept after it runs out: measured at

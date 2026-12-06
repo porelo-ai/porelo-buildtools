@@ -1,0 +1,2 @@
+title: "`porelo-release check-package-notices NAME DIRECTORY` reads the newest built `.deb` and `.rpm` and refuses them when the rpm does not list `THIRD-PARTY-NOTICES` as a license file or carries another one than the deb, when the file lacks the section of a third-party Maven component of the deb's own bill or the `GraalVM runtime` section, or when the bill lacks a component `--require` names, so the agent repositories call one goal instead of each keeping a copy of the check."
+type: added

@@ -93,6 +93,14 @@ final class Commands {
                                 call.out(),
                                 call.err(),
                                 CheckPackageVersion.PackageMetadata.TOOLS));
+        all.put(
+                "check-package-notices",
+                (rest, call) ->
+                        RepositoryChecks.checkPackageNotices(
+                                rest,
+                                call.out(),
+                                call.err(),
+                                CheckPackageNotices.PackageFiles.TOOLS));
         all.put("third-party-notices", BillCommands::thirdPartyNotices);
         all.put(
                 "check-snapshot-filter",

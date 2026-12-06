@@ -157,6 +157,59 @@ final class RepositoryChecks {
                         .check(rest.get(0), rest.get(1), rest.get(2), Path.of(rest.get(3)));
     }
 
+    /** The command line of {@code check-package-notices}. */
+    static final String NOTICES_CHECK_USAGE =
+            "check-package-notices NAME DIRECTORY [--own GROUP:ARTIFACT-REGEX]"
+                    + " [--require GROUP:ARTIFACT]...";
+
+    static int checkPackageNotices(
+            List<String> rest,
+            PrintStream out,
+            PrintStream err,
+            CheckPackageNotices.PackageFiles files) {
+        // One pass, so an option's value is always the word after it: --require is repeated, which
+        // Options keeps one value of.
+        final List<String> required = new java.util.ArrayList<>();
+        final List<String> positional = new java.util.ArrayList<>();
+        String own = null;
+        for (int i = 0; i < rest.size(); i++) {
+            final String arg = rest.get(i);
+            final int equals = arg.indexOf('=');
+            final String name = arg.startsWith("--") && equals > 0 ? arg.substring(0, equals) : arg;
+            if (name.equals("--require") || name.equals("--own")) {
+                final String value;
+                if (equals > 0 && arg.startsWith("--")) {
+                    value = arg.substring(equals + 1);
+                } else if (i + 1 < rest.size() && !rest.get(i + 1).startsWith("--")) {
+                    value = rest.get(++i);
+                } else {
+                    return Usage.print(err, NOTICES_CHECK_USAGE);
+                }
+                if (name.equals("--own")) {
+                    own = value;
+                } else {
+                    required.add(value);
+                }
+            } else if (arg.startsWith("--")) {
+                return Usage.print(err, NOTICES_CHECK_USAGE);
+            } else {
+                positional.add(arg);
+            }
+        }
+        if (positional.size() != 2
+                || !required.stream().allMatch(one -> one.matches("[^:\\s]+:[^:\\s]+"))) {
+            return Usage.print(err, NOTICES_CHECK_USAGE);
+        }
+        final java.util.regex.Pattern pattern;
+        try {
+            pattern = own == null ? CheckPackageNotices.OWN : java.util.regex.Pattern.compile(own);
+        } catch (java.util.regex.PatternSyntaxException ex) {
+            return Usage.print(err, NOTICES_CHECK_USAGE);
+        }
+        return new CheckPackageNotices(out, err, files)
+                .check(positional.get(0), Path.of(positional.get(1)), pattern, required);
+    }
+
     static int checkLinkage(
             List<String> rest, PrintStream out, PrintStream err, CheckLinkage.ElfReader reader) {
         final java.util.Map<String, CheckLinkage.Declared> declared =
