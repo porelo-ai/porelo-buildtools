@@ -517,19 +517,7 @@ class PinnedPackagesTest {
                 java.net.ServerSocket good =
                         new java.net.ServerSocket(
                                 0, 5, java.net.InetAddress.getLoopbackAddress())) {
-            Thread.ofVirtual()
-                    .start(
-                            () -> {
-                                try (java.net.Socket socket = good.accept()) {
-                                    socket.getInputStream().read(new byte[4096]);
-                                    socket.getOutputStream()
-                                            .write(
-                                                    "HTTP/1.1 200 OK\r\n\r\n"
-                                                            .getBytes(StandardCharsets.US_ASCII));
-                                } catch (IOException ex) {
-                                    // The test fails on the order then.
-                                }
-                            });
+            Thread.ofVirtual().start(() -> answerEachRequest(good));
             final String first = "http://127.0.0.1:" + stalled.getLocalPort() + "/";
             final String second = "http://127.0.0.1:" + good.getLocalPort() + "/";
             list("ubuntu", first, second);
@@ -540,6 +528,33 @@ class PinnedPackagesTest {
             assertThat(Files.readString(dir.resolve("root/etc/apt/porelo-mirrors/ubuntu.list")))
                     .as("the mirror that answers first")
                     .isEqualTo(second + "\tpriority:1\n" + first + "\tpriority:2\n");
+        }
+    }
+
+    /**
+     * Answers each request on a socket with 200 until the socket closes. The whole request is read
+     * first: a socket closed with bytes unread sends a reset, which can take the answer from the
+     * script before it reads it.
+     */
+    private static void answerEachRequest(java.net.ServerSocket server) {
+        while (!server.isClosed()) {
+            try (java.net.Socket socket = server.accept()) {
+                socket.setSoTimeout(5_000);
+                final java.io.BufferedReader request =
+                        new java.io.BufferedReader(
+                                new java.io.InputStreamReader(
+                                        socket.getInputStream(), StandardCharsets.US_ASCII));
+                for (String line = request.readLine();
+                        line != null && !line.isEmpty();
+                        line = request.readLine()) {
+                    // Read to the blank line that ends the request.
+                }
+                socket.getOutputStream()
+                        .write("HTTP/1.1 200 OK\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                socket.shutdownOutput();
+            } catch (IOException ex) {
+                // Closed at the test's end, or the test fails on the order.
+            }
         }
     }
 
