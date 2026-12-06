@@ -1,0 +1,2 @@
+title: "A registry mirror fetch that is interrupted or runs past its time limit no longer waits 10 seconds for each child of its script that has died but is not yet reaped; it returns once the script and the children that still run are gone."
+type: fixed

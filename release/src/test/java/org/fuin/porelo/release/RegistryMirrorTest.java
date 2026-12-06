@@ -1,6 +1,7 @@
 package org.fuin.porelo.release;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -11,10 +12,13 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -650,21 +654,23 @@ class RegistryMirrorTest {
         assertThat(errors()).contains("ended with 1").contains("skopeo is not installed");
     }
 
-    // Prevents a fetch that was given up or interrupted from leaving the script's own children
-    // running: they would go on writing into the folder that is then removed.
+    /** Prevents an interrupted fetch from leaving children writing into a removed folder. */
     @Test
     void aFetchThatIsInterruptedLeavesNoProcessOfTheScriptBehind() throws Exception {
         final Layout layout = single();
         final Path pid = dir.resolve("child.pid");
+        final Path shellPid = dir.resolve("shell.pid");
+        final List<ProcessHandle> processes = new ArrayList<>();
         final Path script =
                 script(
-                        "setsid sleep 300 &\necho $! > "
-                                + pid
-                                + ".part\nmv "
-                                + pid
-                                + ".part "
-                                + pid
-                                + "\nsleep 300\n");
+                        """
+                        pid="${BASH_SOURCE[0]%/*}/child.pid"
+                        echo $$ > "${BASH_SOURCE[0]%/*}/shell.pid"
+                        setsid sleep 300 &
+                        echo $! > "$pid.part"
+                        mv "$pid.part" "$pid"
+                        sleep 300
+                        """);
         final java.util.concurrent.atomic.AtomicInteger code =
                 new java.util.concurrent.atomic.AtomicInteger(-1);
         final Thread runner =
@@ -677,27 +683,299 @@ class RegistryMirrorTest {
                             }
                         });
         runner.start();
-        final long until = System.nanoTime() + java.time.Duration.ofSeconds(20).toNanos();
-        while (!Files.exists(pid) && System.nanoTime() < until) {
+        final long until = System.nanoTime() + Duration.ofSeconds(90).toNanos();
+        try {
+            final ProcessHandle shell = startedChild(shellPid);
+            processes.add(shell);
+            final ProcessHandle child = startedChild(pid);
+            processes.add(child);
+            final long ready = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+            final List<ProcessHandle> sleeps = new ArrayList<>();
+            while (sleeps.size() < 2 && System.nanoTime() < ready) {
+                sleeps.clear();
+                for (final ProcessHandle descendant : shell.descendants().toList()) {
+                    processes.add(descendant);
+                    if (commandName(descendant.pid()).equals("sleep")) {
+                        sleeps.add(descendant);
+                    }
+                }
+                if (sleeps.size() < 2) {
+                    Thread.sleep(50);
+                }
+            }
+            processes.addAll(shell.descendants().toList());
+            assertThat(sleeps)
+                    .as("the shell has both its detached and foreground sleep")
+                    .hasSize(2);
+            assertThat(gone(child.pid()))
+                    .as("the script's child is still running before interruption")
+                    .isFalse();
+            runner.interrupt();
+            awaitRunner(runner, until);
+
+            assertThat(code.get())
+                    .as("the interrupted fetch could not answer")
+                    .isEqualTo(Stop.UNANSWERED);
+            for (final ProcessHandle process : processes) {
+                awaitGone(process.pid());
+            }
+        } finally {
+            runner.interrupt();
+            try {
+                while (runner.isAlive() && System.nanoTime() < until) {
+                    runner.join(50);
+                }
+            } finally {
+                for (final Path published : List.of(shellPid, pid)) {
+                    if (Files.exists(published)) {
+                        ProcessHandle.of(Long.parseLong(Files.readString(published).strip()))
+                                .ifPresent(processes::add);
+                    }
+                }
+                destroyProcesses(processes);
+            }
+        }
+    }
+
+    /** Prevents the termination check from accepting a child that still runs. */
+    @Test
+    void aRunningChildFailsTheBoundedGoneCheck() throws Exception {
+        final Process child = new ProcessBuilder("sleep", "300").start();
+        try {
+            assertThat(gone(child.pid())).as("a live sleep is not gone").isFalse();
+            final long start = System.nanoTime();
+            assertThatThrownBy(() -> awaitGone(child.pid()))
+                    .as("waiting for a running child must fail")
+                    .isInstanceOf(AssertionError.class)
+                    .hasMessageContaining("the child of the script no longer runs");
+            assertThat(Duration.ofNanos(System.nanoTime() - start))
+                    .as("the five-second wait fails within its bound plus scheduling slack")
+                    .isLessThan(Duration.ofSeconds(10));
+            assertThat(child.isAlive()).as("the check did not end the child").isTrue();
+        } finally {
+            destroyProcesses(List.of(child.toHandle()));
+            child.waitFor();
+        }
+    }
+
+    /** Prevents stop from returning while a live detached descendant can still write. */
+    @Test
+    void stopKillsAndWaitsForARunningChild() throws Exception {
+        final Path pid = dir.resolve("running.pid");
+        final Path script =
+                script(
+                        """
+                        pid="${BASH_SOURCE[0]%/*}/running.pid"
+                        setsid sleep 300 &
+                        echo $! > "$pid.part"
+                        mv "$pid.part" "$pid"
+                        exec sleep 300
+                        """);
+        final Process parent = new ProcessBuilder("bash", script.toString()).start();
+        final List<ProcessHandle> processes = new ArrayList<>();
+        processes.add(parent.toHandle());
+        try {
+            final ProcessHandle child = startedChild(pid);
+            processes.add(child);
+            assertThat(parent.descendants().map(ProcessHandle::pid).toList())
+                    .as("stop will find the running child")
+                    .contains(child.pid());
+            assertThat(RegistryMirror.ended(child))
+                    .as("stop must not count a running child as ended")
+                    .isFalse();
+            assertThat(gone(child.pid())).as("the child runs before stop").isFalse();
+
+            final var stop = RegistryMirror.class.getDeclaredMethod("stop", Process.class);
+            stop.setAccessible(true);
+            stop.invoke(null, parent);
+
+            assertThat(gone(child.pid())).as("stop waited until the child no longer runs").isTrue();
+            assertThat(parent.isAlive()).as("stop ended the parent too").isFalse();
+        } finally {
+            destroyProcesses(processes);
+            parent.waitFor();
+        }
+    }
+
+    /** Prevents parentheses in a live command name from being mistaken for zombie state. */
+    @Test
+    void aCommandNameContainingZombieStateStillRuns() throws Exception {
+        final Path sleep = dir.resolve("sleep) Z (");
+        final Process probe = new ProcessBuilder("sleep", "300").start();
+        try {
+            Files.copy(Path.of("/proc", Long.toString(probe.pid()), "exe"), sleep);
+        } finally {
+            destroyProcesses(List.of(probe.toHandle()));
+            probe.waitFor();
+        }
+        assertThat(sleep.toFile().setExecutable(true))
+                .as("the copied sleep binary is executable")
+                .isTrue();
+        final Process child = new ProcessBuilder(sleep.toString(), "300").start();
+        try {
+            assertThat(commandName(child.pid()))
+                    .as("the live fixture's command name contains a false zombie field")
+                    .isEqualTo("sleep) Z (");
+            assertThat(gone(child.pid())).as("the command is running, not a zombie").isFalse();
+            assertThat(RegistryMirror.ended(child.toHandle()))
+                    .as("stop reads the state after the last closing parenthesis")
+                    .isFalse();
+        } finally {
+            destroyProcesses(List.of(child.toHandle()));
+            child.waitFor();
+        }
+    }
+
+    /** Prevents each dead descendant from consuming the full stop timeout. */
+    @Test
+    void stopDoesNotWaitOutAZombieChild() throws Exception {
+        final Path pid = dir.resolve("zombie.pid");
+        final Path script =
+                script(
+                        """
+                        pid="${BASH_SOURCE[0]%/*}/zombie.pid"
+                        setsid sleep 300 &
+                        echo $! > "$pid.part"
+                        mv "$pid.part" "$pid"
+                        exec sleep 300
+                        """);
+        final Process parent = new ProcessBuilder("bash", script.toString()).start();
+        try {
+            final ProcessHandle child = startedChild(pid);
+            try {
+                final long ready = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+                while (!commandName(parent.pid()).equals("sleep") && System.nanoTime() < ready) {
+                    Thread.sleep(50);
+                }
+                assertThat(commandName(parent.pid()))
+                        .as("the parent is sleep, which does not reap children")
+                        .isEqualTo("sleep");
+                assertThat(parent.descendants().map(ProcessHandle::pid).toList())
+                        .as("stop will find the child under its parent")
+                        .contains(child.pid());
+                assertThat(gone(child.pid()))
+                        .as("a running child is not counted as gone")
+                        .isFalse();
+                assertThat(child.destroyForcibly())
+                        .as("the child was sent a forced termination")
+                        .isTrue();
+                final long zombie = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+                while (!state(child.pid()).startsWith("Z ") && System.nanoTime() < zombie) {
+                    Thread.sleep(50);
+                }
+                assertThat(state(child.pid()))
+                        .as("the child is a zombie before stop begins")
+                        .startsWith("Z ");
+
+                final var stop = RegistryMirror.class.getDeclaredMethod("stop", Process.class);
+                stop.setAccessible(true);
+                final long start = System.nanoTime();
+                stop.invoke(null, parent);
+                final Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+                assertThat(elapsed)
+                        .as("stop does not wait for a dead child to be reaped")
+                        .isLessThan(Duration.ofSeconds(5));
+                assertThat(gone(child.pid())).as("the child can no longer run").isTrue();
+                assertThat(parent.isAlive()).as("stop ended the parent too").isFalse();
+            } finally {
+                destroyProcesses(List.of(child));
+            }
+        } finally {
+            destroyProcesses(List.of(parent.toHandle()));
+            parent.waitFor();
+        }
+    }
+
+    /** Reads the kernel command name even when an executable is a multi-call binary. */
+    private static String commandName(long pid) throws IOException {
+        try {
+            return Files.readString(Path.of("/proc", Long.toString(pid), "comm")).strip();
+        } catch (NoSuchFileException ex) {
+            return "";
+        }
+    }
+
+    /** Cleans up captured processes and their descendants without assertions. */
+    private static void destroyProcesses(List<ProcessHandle> processes) throws IOException {
+        final List<ProcessHandle> all = new ArrayList<>(processes);
+        for (final ProcessHandle process : processes) {
+            all.addAll(process.descendants().toList());
+        }
+        all.forEach(ProcessHandle::destroyForcibly);
+        // Bounded, so a cleanup never hangs a run; a process still standing then is the test's
+        // failure to show.
+        final long until = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        boolean interrupted = false;
+        try {
+            for (final ProcessHandle process : all) {
+                while (!gone(process.pid()) && System.nanoTime() < until) {
+                    try {
+                        Thread.sleep(50);
+                    } catch (InterruptedException ex) {
+                        interrupted = true;
+                    }
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** Reads the complete pid after the script has published it. */
+    private static ProcessHandle startedChild(Path pid) throws IOException, InterruptedException {
+        final long until = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while ((!Files.exists(pid) || Files.readString(pid).isBlank())
+                && System.nanoTime() < until) {
             Thread.sleep(50);
         }
         assertThat(pid).as("the script started its child").exists();
-        final long child = Long.parseLong(Files.readString(pid).strip());
+        return ProcessHandle.of(Long.parseLong(Files.readString(pid).strip())).orElseThrow();
+    }
 
-        runner.interrupt();
-        runner.join(20_000);
+    /** Bounds a thread wait and reports where the thread is stuck if it does not finish. */
+    private static void awaitRunner(Thread runner, long until) throws InterruptedException {
+        while (runner.isAlive() && System.nanoTime() < until) {
+            runner.join(50);
+        }
+        assertThat(runner.isAlive())
+                .as(
+                        "the fetch thread ended; its remaining stack is %s",
+                        Arrays.toString(runner.getStackTrace()))
+                .isFalse();
+    }
 
-        assertThat(code.get()).isEqualTo(Stop.UNANSWERED);
-        final long gone = System.nanoTime() + java.time.Duration.ofSeconds(5).toNanos();
-        while (ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false)
-                && System.nanoTime() < gone) {
+    /** Waits for termination without depending on the host's orphan reaper. */
+    private static void awaitGone(long pid) throws IOException, InterruptedException {
+        final long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (!gone(pid) && System.nanoTime() < until) {
             Thread.sleep(50);
         }
-        final boolean alive = ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false);
-        if (alive) {
-            ProcessHandle.of(child).ifPresent(ProcessHandle::destroyForcibly);
+        assertThat(gone(pid)).as("the child of the script no longer runs").isTrue();
+    }
+
+    /** Counts a missing process or a zombie as dead, but never a running child. */
+    private static boolean gone(long pid) throws IOException {
+        if (!ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) {
+            return true;
         }
-        assertThat(alive).as("the child of the script is still running").isFalse();
+        final String state = state(pid);
+        return state.isEmpty() || state.startsWith("Z ");
+    }
+
+    /** Reads the state after the last parenthesis because the command name may contain one. */
+    private static String state(long pid) throws IOException {
+        try {
+            final String stat =
+                    Files.readString(
+                            Path.of("/proc", Long.toString(pid), "stat"),
+                            StandardCharsets.ISO_8859_1);
+            return stat.substring(stat.lastIndexOf(')') + 1).stripLeading();
+        } catch (NoSuchFileException ex) {
+            return "";
+        }
     }
 
     // Prevents a reference without a registry host, or with a tag no registry takes, from being

@@ -11,6 +11,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -243,9 +244,9 @@ final class RegistryMirror implements Downloads.ImageMirror {
     }
 
     /**
-     * Kills the script and everything it started, and waits until they are gone. The script runs
-     * its tools in groups of their own, so ending {@code bash} alone leaves them writing into the
-     * folder that is removed next; the list is taken first because a killed parent hands its
+     * Kills the script and everything it started, and waits until they no longer run. The script
+     * runs its tools in groups of their own, so ending {@code bash} alone leaves them writing into
+     * the folder that is removed next; the list is taken first because a killed parent hands its
      * children to init.
      */
     private static void stop(Process process) {
@@ -255,13 +256,13 @@ final class RegistryMirror implements Downloads.ImageMirror {
         boolean interrupted = false;
         try {
             for (final ProcessHandle child : children) {
-                try {
-                    child.onExit().get(10, TimeUnit.SECONDS);
-                } catch (InterruptedException ex) {
-                    interrupted = true;
-                } catch (java.util.concurrent.ExecutionException
-                        | java.util.concurrent.TimeoutException ex) {
-                    // Nothing more can be done to a process that does not end.
+                final long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (!ended(child) && System.nanoTime() < until) {
+                    try {
+                        TimeUnit.MILLISECONDS.sleep(50);
+                    } catch (InterruptedException ex) {
+                        interrupted = true;
+                    }
                 }
             }
             while (true) {
@@ -276,6 +277,29 @@ final class RegistryMirror implements Downloads.ImageMirror {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    /** A zombie has stopped writing even when its new parent has not reaped it yet. */
+    static boolean ended(ProcessHandle process) {
+        if (!process.isAlive()) {
+            return true;
+        }
+        if (!Files.isDirectory(Path.of("/proc"))) {
+            return false;
+        }
+        try {
+            final String stat =
+                    Files.readString(
+                            Path.of("/proc", Long.toString(process.pid()), "stat"),
+                            StandardCharsets.ISO_8859_1);
+            final int nameEnd = stat.lastIndexOf(')');
+            return nameEnd >= 0 && stat.substring(nameEnd + 1).stripLeading().startsWith("Z ");
+        } catch (NoSuchFileException ex) {
+            return true;
+        } catch (IOException ex) {
+            // Without a readable state, keep waiting for the process handle to report its exit.
+            return false;
         }
     }
 
