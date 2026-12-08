@@ -348,6 +348,8 @@ jobs:
             # Signed by the plugin's BouncyCastle signer, which reads the armored key and its passphrase from this
             # step's environment and keeps them in the build's memory: no keyring, so the private key is never written
             # to the runner's disk for a later step or action to read.
+            # Only a release uploads the sources and javadoc jars, which Central requires of it; a snapshot goes without
+            # them, to keep the uploads down. Every Build's verify still builds the javadoc, so a fault shows before a tag.
             - name: Deploy the jars
               env:
                   PORELO_DEPLOY_PROFILE: ${{ vars.PORELO_DEPLOY_PROFILE }}
@@ -364,14 +366,15 @@ jobs:
                       *) echo "::error::unsupported PORELO_DEPLOY_PROFILE: $PORELO_DEPLOY_PROFILE"; exit 1 ;;
                   esac
                   case "$PORELO_DEPLOY_CHANNEL" in
-                      releases | snapshots) ;;
+                      releases) without=() ;;
+                      snapshots) without=(-Dmaven.source.skip=true -Dmaven.javadoc.skip=true) ;;
                       *) echo "::error::unsupported PORELO_DEPLOY_CHANNEL: $PORELO_DEPLOY_CHANNEL"; exit 1 ;;
                   esac
                   if [ "$PORELO_DEPLOY_CHANNEL" = releases ] && [ "$PORELO_DEPLOY_PROFILE" != central-sonatype-release ]; then
                       echo "::error::releases require central-sonatype-release, got $PORELO_DEPLOY_PROFILE"
                       exit 1
                   fi
-                  ./mvnw -B deploy -P"$PORELO_DEPLOY_PROFILE" -Dgpg.signer=bc -s settings.xml -DskipTests
+                  ./mvnw -B deploy -P"$PORELO_DEPLOY_PROFILE" -Dgpg.signer=bc -s settings.xml -DskipTests "${without[@]}"
 
             # Every file and image this repository pins goes into the organization's Artifactory by its digest, where a
             # pinned download whose own source fails is fetched from. The command from this commit's own build, built before

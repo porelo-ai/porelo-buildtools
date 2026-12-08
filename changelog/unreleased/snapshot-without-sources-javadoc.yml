@@ -1,0 +1,2 @@
+title: "A snapshot of the jars is published without their sources and javadoc jars; a release still carries both, as Maven Central requires."
+type: changed
