@@ -97,6 +97,48 @@ class MuslInstallerTest {
         assertThat(out).contains("needs pinned.sh beside it");
     }
 
+    // Prevents an installer run as a file, beside the rule, that fails to find the rule or to fetch
+    // with it.
+    @Test
+    void runAsAFileBesideTheRuleInstallsTheToolchain() throws IOException, InterruptedException {
+        final Path toolchain = toolchain();
+        final String sha256 = sha256(Files.readAllBytes(toolchain));
+
+        final Ran ran =
+                installBesideTheRule(
+                        rawInstaller(sha256),
+                        "case $last in "
+                                + MUSL
+                                + ") cp "
+                                + toolchain
+                                + " \"$out\"; printf 200 ;; *) printf 000; exit 60 ;; esac");
+
+        assertThat(ran.exit()).as(ran.out()).isZero();
+        assertThat(ran.out()).contains("taken from " + MUSL + ", checked against " + sha256);
+        assertThat(dir.resolve("opt/x86_64-linux-musl-native/bin/x86_64-linux-musl-gcc"))
+                .as("the toolchain, unpacked")
+                .isExecutable();
+    }
+
+    // Prevents an installer whose line that sources the rule names a file that is not there from
+    // going on without the rule, or failing without saying which file is missing.
+    @Test
+    void runAsAFileWithItsSourcingLineBrokenFailsNamingTheMissingRule()
+            throws IOException, InterruptedException {
+        final Path toolchain = toolchain();
+        final String installer = rawInstaller(sha256(Files.readAllBytes(toolchain)));
+        final String sourcing = "/pinned.sh\"";
+        assertThat(installer).contains(sourcing);
+
+        final Ran ran =
+                installBesideTheRule(
+                        installer.replace(sourcing, "/missing-pinned.sh\""), "printf 000; exit 60");
+
+        assertThat(ran.exit()).as(ran.out()).isNotZero();
+        assertThat(ran.out()).contains("needs pinned.sh beside it").contains("missing-pinned.sh");
+        assertThat(dir.resolve("opt/x86_64-linux-musl-native")).doesNotExist();
+    }
+
     /** What a run of bash printed, standard error included, and how it ended. */
     private record Ran(String out, int exit) {}
 
@@ -105,6 +147,33 @@ class MuslInstallerTest {
         final String installer = Snapshots.muslInstaller();
         assertThat(installer).containsPattern("(?m)^MUSL_SHA256=[0-9a-f]{64}$");
         return installer.replaceFirst("(?m)^MUSL_SHA256=[0-9a-f]{64}$", "MUSL_SHA256=" + sha256);
+    }
+
+    /** The installer as the classpath holds it, its pinned.sh line as it is, its musl pin moved. */
+    private static String rawInstaller(String sha256) throws IOException {
+        try (var in = SnapshotRecipe.class.getResourceAsStream(SnapshotRecipe.MUSL_INSTALLER)) {
+            assertThat(in).as("the installer on the classpath").isNotNull();
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8)
+                    .replaceFirst("(?m)^MUSL_SHA256=[0-9a-f]{64}$", "MUSL_SHA256=" + sha256);
+        }
+    }
+
+    /**
+     * Runs the installer as a file with bash, as it is run alone, in a folder that holds the rule
+     * (pinned.sh from the repository) beside it, with the stand-in curl and sleep.
+     */
+    private Ran installBesideTheRule(String installer, String curl)
+            throws IOException, InterruptedException {
+        final Path folder = Files.createDirectories(dir.resolve("beside"));
+        Files.writeString(folder.resolve("install-musl.sh"), installer);
+        Files.copy(
+                Path.of("../.github/actions/porelo-fetch/pinned.sh"), folder.resolve("pinned.sh"));
+        final ProcessBuilder builder =
+                standIns(curl, "bash", folder.resolve("install-musl.sh").toString());
+        final Process bash = builder.start();
+        final String out = new String(bash.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(bash.waitFor(60, TimeUnit.SECONDS)).isTrue();
+        return new Ran(out, bash.exitValue());
     }
 
     /** A stand-in toolchain whose zlib is already built, so nothing is compiled. */
@@ -137,6 +206,18 @@ class MuslInstallerTest {
      * that writes each address to {@code calls} and a sleep that only says it slept.
      */
     private Ran install(String installer, String curl) throws IOException, InterruptedException {
+        final ProcessBuilder builder = standIns(curl, "bash", "-s");
+        final Process bash = builder.start();
+        try (var in = bash.getOutputStream()) {
+            in.write(installer.getBytes(StandardCharsets.UTF_8));
+        }
+        final String out = new String(bash.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(bash.waitFor(60, TimeUnit.SECONDS)).isTrue();
+        return new Ran(out, bash.exitValue());
+    }
+
+    /** A process builder for the command with a stand-in curl and sleep first on the PATH. */
+    private ProcessBuilder standIns(String curl, String... command) throws IOException {
         final Path bin = Files.createDirectories(dir.resolve("bin"));
         Files.writeString(
                 bin.resolve("curl"),
@@ -149,7 +230,7 @@ class MuslInstallerTest {
         for (final String tool : List.of("curl", "sleep")) {
             assertThat(bin.resolve(tool).toFile().setExecutable(true)).isTrue();
         }
-        final ProcessBuilder builder = new ProcessBuilder("bash", "-s").redirectErrorStream(true);
+        final ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
         builder.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         builder.environment().remove("GITHUB_SERVER_URL");
         builder.environment().remove("PORELO_PINNED_GITHUB_TOKEN");
@@ -160,13 +241,7 @@ class MuslInstallerTest {
                                 MIRROR,
                                 "MUSL_PREFIX",
                                 dir.resolve("opt").toString()));
-        final Process bash = builder.start();
-        try (var in = bash.getOutputStream()) {
-            in.write(installer.getBytes(StandardCharsets.UTF_8));
-        }
-        final String out = new String(bash.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(bash.waitFor(60, TimeUnit.SECONDS)).isTrue();
-        return new Ran(out, bash.exitValue());
+        return builder;
     }
 
     private static String sha256(byte[] bytes) {
