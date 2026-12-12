@@ -258,7 +258,7 @@ jobs:
             # made from other inputs - the recipe with its pins, the toolchain, the code that runs them - which the
             # command names and asks before it rents; started by hand it always builds, the way to recover.
             - name: Build the ${{ matrix.os }} snapshot
-              timeout-minutes: 60
+              timeout-minutes: 70
               env:
                   PORELO_MACHINES_API: ${{ secrets.PORELO_MACHINES_API }}
                   PORELO_MACHINES_SSH: ${{ secrets.PORELO_MACHINES_SSH }}

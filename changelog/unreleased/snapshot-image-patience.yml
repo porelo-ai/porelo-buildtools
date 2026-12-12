@@ -1,0 +1,2 @@
+title: "A snapshot's image action gets up to fifteen minutes before porelo-machines gives up on it, instead of the five a create or delete gets: when the provider makes the image slowly but goes on, the snapshot job waits for it, so it no longer fails, deletes the server under the running image and skips the pruning; an image still running past fifteen minutes fails naming its action, and a provider that does not answer still fails after its short outage wait."
+type: fixed

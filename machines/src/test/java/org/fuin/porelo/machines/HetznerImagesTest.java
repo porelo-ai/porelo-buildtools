@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -141,6 +142,60 @@ class HetznerImagesTest {
             final HetznerImages images = imagesAt(stub);
             assertThat(Values.text(images.newestSnapshot("ubuntu"), "description"))
                     .isEqualTo("newest available");
+        }
+    }
+
+    /** An image action the provider reports running for {@code polls} looks, then done. */
+    private static StubApi slowImage(int polls) throws IOException {
+        final int[] looked = {0};
+        return new StubApi()
+                .answering(
+                        "/servers/7/actions/create_image",
+                        """
+                        {"action":{"id":55,"status":"running"},"image":{"id":901}}""")
+                .answering(
+                        "/actions/55",
+                        exchange ->
+                                new StubApi.Answer(
+                                        200,
+                                        "{\"action\":{\"id\":55,\"status\":\""
+                                                + (++looked[0] > polls ? "success" : "running")
+                                                + "\"}}"));
+    }
+
+    // Prevents a slow image the provider goes on making failing the job, which then deletes the
+    // server under the running image and skips the pruning.
+    @Tag("integration")
+    @Test
+    void aSnapshotWhoseImageTakesLongerThanFiveMinutesIsWaitedFor() throws IOException {
+        // 200 looks two seconds apart: the provider made this image for 6 min 40 s.
+        try (StubApi stub = slowImage(200)) {
+            final MovingClock clock = new MovingClock();
+            final Api api = new Api("test-token", stub.base(), clock);
+            final HetznerImages images = new HetznerImages(api, new HetznerActions(api, clock));
+            assertThat(images.snapshot(7, "d", "ubuntu", "i"))
+                    .as("the image's id once the provider says it is done")
+                    .isEqualTo(901);
+            assertThat(clock.slept())
+                    .as("waited past the five minutes a create or delete gets")
+                    .isGreaterThan(Duration.ofMinutes(5));
+        }
+    }
+
+    // Prevents an image the provider never finishes holding the job until the step's own timeout,
+    // which says nothing about why.
+    @Tag("integration")
+    @Test
+    void anImageStillRunningPastItsPatienceFailsNamingTheAction() throws IOException {
+        // 600 looks two seconds apart are 20 minutes, past the 15 an image gets.
+        try (StubApi stub = slowImage(600)) {
+            final MovingClock clock = new MovingClock();
+            final Api api = new Api("test-token", stub.base(), clock);
+            final HetznerImages images = new HetznerImages(api, new HetznerActions(api, clock));
+            assertThatThrownBy(() -> images.snapshot(7, "d", "ubuntu", "i"))
+                    .as("an image that does not end is said, with its action")
+                    .isInstanceOf(IOException.class)
+                    .hasMessage("action 55 was still running after 15 minutes");
         }
     }
 

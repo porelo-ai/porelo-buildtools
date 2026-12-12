@@ -28,11 +28,22 @@ final class HetznerActions {
      * @throws IOException If it failed, or took longer than anything reasonable.
      */
     void await(Map<String, Object> action) throws IOException {
+        await(action, ACTION_PATIENCE);
+    }
+
+    /**
+     * Waits for an action that may run longer than a create or delete.
+     *
+     * @param action The action the API returned.
+     * @param patience How long it may run before something is wrong with it.
+     * @throws IOException If it failed, or ran past the patience given.
+     */
+    void await(Map<String, Object> action, Duration patience) throws IOException {
         if (action.isEmpty()) {
             return;
         }
         final long id = Values.id(action.get("id"));
-        final Instant deadline = waiting.now().plus(ACTION_PATIENCE);
+        final Instant deadline = waiting.now().plus(patience);
         String status = Values.text(action, "status");
         while ("running".equals(status)) {
             if (waiting.now().isAfter(deadline)) {
@@ -40,7 +51,7 @@ final class HetznerActions {
                         "action "
                                 + id
                                 + " was still running after "
-                                + ACTION_PATIENCE.toMinutes()
+                                + patience.toMinutes()
                                 + " minutes");
             }
             sleep(Duration.ofSeconds(2));

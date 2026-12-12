@@ -1,6 +1,7 @@
 package org.fuin.porelo.machines;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -9,6 +10,14 @@ import java.util.TreeSet;
 
 /** The snapshots Hetzner holds for the project: finding, taking and pruning them. */
 final class HetznerImages {
+
+    /**
+     * How long the provider may take to make a snapshot's image: it has taken seconds and it has
+     * taken past the five minutes a create or delete gets, then finished. The snapshot step's 70
+     * minutes hold about 5 before the proof build, its 40, the shutdown's 5, these 15 and the
+     * pruning, so this error comes before the step's own timeout.
+     */
+    static final Duration IMAGE_PATIENCE = Duration.ofMinutes(15);
 
     private final Api api;
 
@@ -94,7 +103,7 @@ final class HetznerImages {
                                 "snapshot",
                                 "labels",
                                 Map.of("porelo", "ci", "os", os, "inputs", inputs)));
-        actions.await(Values.object(answer, "action"));
+        actions.await(Values.object(answer, "action"), IMAGE_PATIENCE);
         return Values.id(Values.object(answer, "image").get("id"));
     }
 
