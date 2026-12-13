@@ -1,0 +1,2 @@
+title: "`check-commits --event` takes a pull request `dependabot[bot]` opens from a branch of the repository itself from inside, as one of `github-actions[bot]`, so Dependabot's commits are exempt as the bot's; a pull request anyone else opens from outside still needs its author's `Signed-off-by:` on every commit."
+type: fixed

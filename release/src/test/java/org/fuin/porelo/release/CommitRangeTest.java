@@ -129,6 +129,37 @@ class CommitRangeTest {
                 .isFalse();
     }
 
+    // Prevents Dependabot's pull requests, from a branch of the repository under a login GitHub
+    // sets, from being held to the sign-off.
+    @Test
+    void takesDependabotsPullRequestFromInside() {
+        assertThat(
+                        CommitRange.decide(
+                                        pull(
+                                                "porelo-ai/x",
+                                                "CONTRIBUTOR",
+                                                "dependabot[bot]",
+                                                "https://github.com"),
+                                        NOT_HELD)
+                                .outside())
+                .isFalse();
+    }
+
+    // Prevents a login that only names Dependabot from counting as inside from a fork.
+    @Test
+    void takesDependabotFromAForkFromOutside() {
+        assertThat(
+                        CommitRange.decide(
+                                        pull(
+                                                "someone/x",
+                                                "CONTRIBUTOR",
+                                                "dependabot[bot]",
+                                                "https://github.com"),
+                                        NOT_HELD)
+                                .outside())
+                .isTrue();
+    }
+
     // Prevents a fork's pull request from counting as inside, whoever opens it.
     @Test
     void takesAForksPullRequestFromOutsideEvenByAnOwner() {
