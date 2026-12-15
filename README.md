@@ -20,9 +20,12 @@ A repository's build runs one as a Maven plugin's dependency, for example to ins
 
 ## Installing
 
-The tools are published to Maven Central under `org.fuin.porelo`. `porelo` names their version in its root pom and
-publishes it in `porelo-bom`; every other repository imports `porelo-bom` at the `porelo` version it builds against,
-and so takes the build tools without a version of its own.
+The tools are published to Maven Central under `org.fuin.porelo`. `porelo-parent` names their version,
+`porelo.buildtools.version`, and manages `porelo-machines` and `porelo-release` at it, so every repository built on
+`porelo-parent` takes the build tools at that version, naming only the property where a plugin's dependency needs
+one. `porelo-host` and `porelo-ai.github.io`, whose builds stand outside `porelo-parent`, name the same version in
+their `build/pom.xml`. `porelo-bom` carries none of the tools: it holds what `porelo` publishes to build against,
+which `porelo-adapters` and the agents import.
 
 ## Overview
 

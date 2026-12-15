@@ -25,8 +25,9 @@ documents.
   ubuntu and fedora snapshots from `porelo`'s `main`.
 - **A snapshot requests `amd64-snapshot`**, so the setup chooses a small disk that acceptance and build machines
   can restore onto; an explicit compatibility type overrides that preference.
-- **A plugin dependency does not follow `porelo-bom`**: a repository that runs `porelo-release` as the exec plugin's
-  dependency names its version in a property of its own, with a test that fails when it disagrees with the bom.
+- **A plugin's dependency follows no dependency management**: a repository that runs `porelo-machines` or
+  `porelo-release` as a plugin's dependency names its version as `${porelo.buildtools.version}`, the property
+  `porelo-parent` sets.
 - **`machines/src/main/resources/org/fuin/porelo/machines/install-musl.sh` is shell**, since a snapshot runs it to
   install the musl toolchain before there is a build to run Java in. It fetches by `pinned.sh`, which porelo-machines
   puts in place of its line `# @pinned.sh@`; run alone, it sources the `pinned.sh` beside it.

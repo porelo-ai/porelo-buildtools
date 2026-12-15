@@ -15,10 +15,12 @@ a build:
 
 or to check that the shared rules and skills are copied byte for byte, with `porelo-release check-shared`.
 
-**How a repository takes them.** `porelo` names the version in its root pom, `porelo.buildtools.version`, and
-publishes it in `porelo-bom`, on Maven Central under `org.fuin.porelo`. Every other repository imports `porelo-bom` at
-the `porelo` version it builds against, and so takes the build tools that `porelo` release names, without a version
-of its own.
+**How a repository takes them.** The tools are on Maven Central under `org.fuin.porelo`. `porelo-parent` names
+their version, `porelo.buildtools.version`, and manages `porelo-machines` and `porelo-release` at it, so every
+repository built on `porelo-parent` takes the build tools at that version, naming only the property where a
+plugin's dependency needs one. `porelo-host` and `porelo-ai.github.io`, whose builds stand outside `porelo-parent`,
+name the same version in their `build/pom.xml`.
+`porelo-bom` carries none of the tools.
 
 **What is in it.** The tools depend on nothing of `porelo`'s: `porelo`'s build runs them, so a dependency the other
 way would make the two impossible to release one after the other.
