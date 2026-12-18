@@ -81,6 +81,14 @@ class SnapshotRecipeTest {
     }
 
     @Test
+    void bringsGitSubtreeWhichFedoraPackagesApartFromGit() {
+        // Porelo's rpm requires it, but a leg installs per account, without the rpm's requirements,
+        // and porelo doctor fails without it. Ubuntu's git carries it.
+        assertThat(SnapshotRecipe.recipe("fedora"))
+                .containsPattern("dnf install [^&]* git-subtree ");
+    }
+
+    @Test
     void refusesAResolverThatCannotOpenAnything() {
         // Present is not enough: a dnsmasq without nftset support resolves everything and opens
         // nothing, which fails later as a task that cannot reach a host the project declared.

@@ -1,0 +1,2 @@
+title: "The Fedora snapshot a CI leg boots from holds `git-subtree`, which Fedora packages apart from git, so a leg that installs Porelo per account, without the rpm's requirements, has the `git subtree` Porelo's gate needs."
+type: changed

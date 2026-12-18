@@ -422,7 +422,7 @@ final class SnapshotRecipe {
         if ("fedora".equals(os)) {
             return retried(
                             "the packages",
-                            "dnf install -y -q podman nftables git curl gnupg2 ca-certificates "
+                            "dnf install -y -q podman nftables git git-subtree curl gnupg2 ca-certificates "
                                     + "shadow-utils slirp4netns passt fuse-overlayfs crun dnsmasq skopeo "
                                     + "gcc glibc-devel zlib-devel libstdc++-static unzip")
                     + " && dnf clean all";
