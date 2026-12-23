@@ -9,18 +9,17 @@ defined, beside the shared scripts.
 | File | Held by |
 |---|---|
 | `.github/actions/porelo-fetch/` | `check-shared`, byte for byte |
-| `.github/scripts/package-list.sh` | the pattern |
+| `.github/workflows/packages.yml`, `.github/scripts/package-list.sh` | `check-shared`, byte for byte |
 | the two `-Daether.connector.*` lines of `.mvn/jvm.config` | the pattern |
 
 ## What each repository fills in
 
-- `packages/ubuntu-24.04.list`: the pinned packages the Build's tools step needs, resolved by `package-list.sh` with
-  the same package names the update workflow's `packages` job names.
+- `packages/ubuntu-24.04.roots`: the packages the Build's tools step needs, one per line; the package job writes
+  `packages/ubuntu-24.04.list` from it, as [the user page](pinned-downloads.md#move-the-pinned-packages) says.
 - `downloads.yml`: its own hosts and pins, each pin named where it lives: `{definition}` for the agent's archives,
   `{pom}` for pins that are pom properties, the wrapper's properties file for Maven.
 - The Build: the tools step (only what the runner lacks), `check-fetches` beside `check-actions`, the conditional
   publisher check, `pinned-mirror` after the upload, and every read of an index under `pinned_retry`.
-- The update workflow: the `packages` job, the only one beside `update` that writes.
 
 ## Use the shared pinned JDK
 

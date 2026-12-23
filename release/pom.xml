@@ -102,6 +102,11 @@
                 <directory>${project.basedir}/../.github/actions/porelo-fetch</directory>
                 <targetPath>org/fuin/porelo/release/porelo-fetch</targetPath>
             </resource>
+            <!-- The job that moves the pinned distribution packages, which every repository with a list copies. -->
+            <resource>
+                <directory>${project.basedir}/../.github/shared/packages</directory>
+                <targetPath>org/fuin/porelo/release/packages</targetPath>
+            </resource>
         </resources>
         <plugins>
             <plugin>

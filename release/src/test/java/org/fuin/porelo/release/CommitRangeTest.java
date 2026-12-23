@@ -145,6 +145,34 @@ class CommitRangeTest {
                 .isFalse();
     }
 
+    // Prevents the package job's pull requests, opened as the project's own app, from being held to
+    // the sign-off, and one from a fork under its name from passing without.
+    @Test
+    void takesTheUpdateAppsPullRequestFromInsideAndAForksFromOutside() {
+        assertThat(
+                        CommitRange.decide(
+                                        pull(
+                                                "porelo-ai/x",
+                                                "NONE",
+                                                "porelo-update[bot]",
+                                                "https://github.com"),
+                                        NOT_HELD)
+                                .outside())
+                .as("a branch of the repository")
+                .isFalse();
+        assertThat(
+                        CommitRange.decide(
+                                        pull(
+                                                "someone/x",
+                                                "NONE",
+                                                "porelo-update[bot]",
+                                                "https://github.com"),
+                                        NOT_HELD)
+                                .outside())
+                .as("a fork's branch")
+                .isTrue();
+    }
+
     // Prevents a login that only names Dependabot from counting as inside from a fork.
     @Test
     void takesDependabotFromAForkFromOutside() {

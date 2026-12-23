@@ -12,9 +12,10 @@ import java.util.regex.Pattern;
  * alone; a start the checkout does not hold is refused on {@code main}, which only moves forward,
  * and elsewhere reads from {@code origin/main}. A pull request reads from its base to its head, and
  * comes from outside unless its head lives in this repository and it is opened by an owner or
- * member, by GitHub's Actions bot or by Dependabot, whose logins GitHub sets and nobody else can
- * take, or on a server other than github.com, where only write access pushes a branch of the
- * repository. Nothing a commit's message says earns an exemption here.
+ * member, by GitHub's Actions bot, by Dependabot or by the organization's own app, whose logins
+ * GitHub sets and nobody else can take, or on a server other than github.com, where only write
+ * access pushes a branch of the repository. Nothing a commit's message says earns an exemption
+ * here.
  *
  * @param range the range for {@code git log}
  * @param outside whether the commits come from outside
@@ -26,9 +27,10 @@ record CommitRange(String range, boolean outside) {
 
     /**
      * The bots whose pull requests come from inside: the one the repository's own workflow opens
-     * them as, and Dependabot.
+     * them as, Dependabot, and the organization's own app that moves the pinned packages.
      */
-    static final Set<String> INSIDE_BOTS = Set.of("github-actions[bot]", "dependabot[bot]");
+    static final Set<String> INSIDE_BOTS =
+            Set.of("github-actions[bot]", "dependabot[bot]", "porelo-update[bot]");
 
     /** GitHub's own server; on any other a pull request of the repository is from inside. */
     static final String GITHUB = "https://github.com";

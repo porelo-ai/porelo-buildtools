@@ -36,6 +36,9 @@ import org.jspecify.annotations.Nullable;
  * run before there is Java. A repository that holds the folder has it compared even when the call
  * does not name it: no file missing, none changed, none added, none a link.
  *
+ * <p>So are a repository's copies of the job that moves its pinned distribution packages, by {@link
+ * SharedPackages}, even when the call does not name them.
+ *
  * <p>A directory named, and a repository's {@code .agents/skills} even when the call does not name
  * it, is checked by {@link SharedSkills}; each skill a shared block's table of skills to load names
  * must be there whole.
@@ -110,8 +113,9 @@ final class CheckShared {
 
     /**
      * Checks what a repository holds of the shared files when the call names none: its {@link
-     * #RULES} and its {@link #EDITORCONFIG} where each exists, and its {@link #FETCH} and its
-     * {@link SharedSkills#DIRECTORY} as {@link #check(List, Path)} always does.
+     * #RULES} and its {@link #EDITORCONFIG} where each exists, and its {@link #FETCH}, its {@link
+     * SharedPackages} and its {@link SharedSkills#DIRECTORY} as {@link #check(List, Path)} always
+     * does.
      *
      * @param root the repository's root
      * @return as {@link #check(List)}, and {@link Stop#UNANSWERED} when the repository holds none
@@ -125,7 +129,15 @@ final class CheckShared {
                 files.add(file);
             }
         }
+        final boolean packages;
+        try {
+            packages = SharedPackages.concerns(root);
+        } catch (IOException ex) {
+            err.println("could not read the package lists: " + ex.getMessage());
+            return Stop.UNANSWERED;
+        }
         if (files.isEmpty()
+                && !packages
                 && !Files.exists(root.resolve(FETCH), LinkOption.NOFOLLOW_LINKS)
                 && !Files.exists(root.resolve(SharedSkills.DIRECTORY), LinkOption.NOFOLLOW_LINKS)) {
             err.println(
@@ -137,6 +149,8 @@ final class CheckShared {
                             + EDITORCONFIG
                             + ", no "
                             + FETCH
+                            + ", no list in "
+                            + SharedPackages.LISTS
                             + " and no "
                             + SharedSkills.DIRECTORY);
             return Stop.UNANSWERED;
@@ -145,7 +159,8 @@ final class CheckShared {
     }
 
     /**
-     * Checks every shared block in each file, and the repository's {@link #FETCH} if it holds it.
+     * Checks every shared block in each file, the repository's {@link #FETCH} if it holds it, and
+     * its {@link SharedPackages} if it has a list.
      *
      * @param files the files named
      * @param root the repository's root, where an unnamed {@link #FETCH} is looked for
@@ -268,6 +283,12 @@ final class CheckShared {
                                         .resolve(SharedSkills.DIRECTORY),
                                 key -> new java.util.LinkedHashSet<>()));
             }
+        }
+        try {
+            SharedPackages.check(root, faults, fine);
+        } catch (IOException ex) {
+            err.println("could not read the shared package job: " + ex.getMessage());
+            return Stop.UNANSWERED;
         }
         // Per skills directory, the shared skills found whole in it.
         final Map<Path, java.util.Set<String>> whole = new LinkedHashMap<>();

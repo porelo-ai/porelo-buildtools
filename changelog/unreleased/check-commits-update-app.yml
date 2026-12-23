@@ -1,0 +1,2 @@
+title: "`check-commits --event` takes a pull request the app `porelo-update` opens from the repository's own branch as one from inside, so it needs no `Signed-off-by`; one from a fork stays outside."
+type: changed

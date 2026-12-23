@@ -36,7 +36,8 @@ Checks:
 - that every workflow step is pinned by commit (`check-actions`);
 - that a repository's shared rules, its shared skills, its `.editorconfig` and its `porelo-fetch` folder are copied
   byte for byte (`check-shared`); called with no file, it checks those of them the repository holds, and cannot
-  answer (exit 2) when it holds none of them;
+  answer (exit 2) when it holds none of them. A repository with a `packages/*.list` must also hold
+  [the package job](pinned-downloads.md#move-the-pinned-packages), named or not;
 - that no page or source cites an issue by its number (`check-citations`);
 - that every commit message of a range keeps the shared rule (`check-commits`);
 - that a release builds and packages with no snapshot (`check-releases`);
