@@ -166,20 +166,24 @@ Beside each list put `packages/<distribution>.roots`, the packages you need, one
 resolves everything apt installs with them, once a day, on a runner of that distribution (`ubuntu-24.04`,
 `ubuntu-26.04`). A list without its roots, or roots without a list, fails the job.
 
-A moved list becomes one pull request from `update/packages-<distribution>`, and GitHub merges it once the checks main
-requires are green. The job leaves a request with a failed check alone, and a branch that holds anybody else's commit.
+Before it opens a request, the job installs the whole list in a fresh container of the distribution, so a version that
+does not install stops the run there, named. A moved list becomes one pull request from
+`update/packages-<distribution>`, and GitHub squashes it onto main once the checks main requires are green. The job leaves a request with a failed check alone, and a branch that holds anybody else's commit.
 
 It needs, on GitHub:
 
 - the organization's GitHub App `porelo-update`, installed on the repository with Contents and Pull requests read and
   write, its App ID in the organization secret `PORELO_UPDATE_APP_ID` and its private key in
   `PORELO_UPDATE_APP_PRIVATE_KEY`;
-- *Allow auto-merge* and merge commits in the repository's settings;
+- *Allow auto-merge* and *Allow squash merging* in the repository's settings;
 - a ruleset on main that requires the checks which read the list, with *Require branches to be up to date before
-  merging*. Without one the job opens the request and fails.
+  merging*. Without one the job opens the request and fails;
+- where another ruleset asks for an approval, the app on that ruleset's bypass list as *Exempt*. With *Always allow* or
+  *For pull requests only* the request waits for the approval.
 
 In your repository:
 
+- name `docker.io` in `downloads.yml` as an image with `mechanism: none`, for the container;
 - name `.github/workflows/packages.yml` under `exclude-paths` of the github-actions entry in `dependabot.yml`, since
   porelo-buildtools moves its pins;
 - let the commit check take `porelo-update[bot]` as from inside: `check-commits --event` does, and a workflow that
