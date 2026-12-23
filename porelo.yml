@@ -8,8 +8,8 @@ image:
     from: "ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b1115fb944"
     run: |
         RUN apt-get update \
-            && apt-get install -y --no-install-recommends ca-certificates=20260601~26.04.1 \
-                curl=8.18.0-1ubuntu2.8 git=1:2.53.0-1ubuntu1 unzip=6.0-29ubuntu1 \
+            && apt-get install -y --no-install-recommends ca-certificates=20261130ubuntu0.26.04.1 \
+                curl=8.18.0-1ubuntu2.9 git=1:2.53.0-1ubuntu1 unzip=6.0-29ubuntu1 \
             && rm -rf /var/lib/apt/lists/*
         # The GraalVM machines/pom.xml pins, by its digest, as the pinned-jdk step installs it.
         RUN set -eu \
