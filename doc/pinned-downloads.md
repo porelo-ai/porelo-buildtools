@@ -168,7 +168,9 @@ resolves everything apt installs with them, once a day, on a runner of that dist
 
 Before it opens a request, the job installs the whole list in a fresh container of the distribution, so a version that
 does not install stops the run there, named. A moved list becomes one pull request from
-`update/packages-<distribution>`, and GitHub squashes it onto main once the checks main requires are green. The job leaves a request with a failed check alone, and a branch that holds anybody else's commit.
+`update/packages-<distribution>`, and GitHub squashes it onto main once the checks main requires are green. The job
+leaves a request with a failed check alone, and a branch that holds anybody else's commit until that branch is merged or
+deleted.
 
 It needs, on GitHub:
 
