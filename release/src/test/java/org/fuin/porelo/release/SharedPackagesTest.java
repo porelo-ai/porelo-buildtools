@@ -110,10 +110,12 @@ class SharedPackagesTest {
     }
 
     private void copies() throws IOException {
-        for (final Path copy : List.of(WORKFLOW, SCRIPT)) {
-            Files.createDirectories(root.resolve(copy).getParent());
-            Files.write(root.resolve(copy), SharedPackages.master(copy));
-        }
+        // The files a repository copies, never what the tool says they are.
+        final Path shared = Path.of("..", ".github", "shared", "packages");
+        Files.createDirectories(root.resolve(WORKFLOW).getParent());
+        Files.createDirectories(root.resolve(SCRIPT).getParent());
+        Files.copy(shared.resolve("workflows/packages.yml"), root.resolve(WORKFLOW));
+        Files.copy(shared.resolve("scripts/package-list.sh"), root.resolve(SCRIPT));
     }
 
     private int check() {

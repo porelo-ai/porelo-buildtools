@@ -160,6 +160,8 @@ differs:
 | `workflows/packages.yml` | `.github/workflows/packages.yml` |
 | `scripts/package-list.sh` | `.github/scripts/package-list.sh` |
 
+The script calls your repository's copy of the `porelo-fetch` folder.
+
 Beside each list put `packages/<distribution>.roots`, the packages you need, one name per line and nothing else. The job
 resolves everything apt installs with them, once a day, on a runner of that distribution (`ubuntu-24.04`,
 `ubuntu-26.04`). A list without its roots, or roots without a list, fails the job.
@@ -176,8 +178,12 @@ It needs, on GitHub:
 - a ruleset on main that requires the checks which read the list, with *Require branches to be up to date before
   merging*. Without one the job opens the request and fails.
 
-In your repository, leave the copy to porelo-buildtools: name `.github/workflows/packages.yml` under `exclude-paths` of
-the github-actions entry in `dependabot.yml`.
+In your repository:
+
+- name `.github/workflows/packages.yml` under `exclude-paths` of the github-actions entry in `dependabot.yml`, since
+  porelo-buildtools moves its pins;
+- let the commit check take `porelo-update[bot]` as from inside: `check-commits --event` does, and a workflow that
+  decides it in its own shell names the app there.
 
 ## Download from github.com with the job's token
 

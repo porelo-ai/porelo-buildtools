@@ -10,8 +10,9 @@ on:
         # A release: v<version>, built and published to Central's releases. Paths are not filtered for a tag.
         tags: ['v*']
         # Workflows alone build nothing: an action's move is checked by its pull request, and the next push with
-        # content builds with it.
-        paths-ignore: ['**/*.md', 'mkdocs.yml', 'doc/**', '.github/**', 'porelo.yml']
+        # content builds with it. What .github/shared holds ships in porelo-release, whose snapshot the copies are
+        # held to.
+        paths: ['**', '!**/*.md', '!mkdocs.yml', '!doc/**', '!porelo.yml', '!.github/**', '.github/shared/**']
     pull_request:
         branches: ['**']
         # A pull request of workflows alone, Dependabot's action moves above all, gets the light Workflow check
