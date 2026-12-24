@@ -72,12 +72,16 @@ class SnapshotRecipeTest {
     }
 
     @Test
-    void bringsTheResolverPoreloDrivesTheFirewallWith() {
-        // Porelo's package pulls podman, nftables and dnsmasq as dependencies, but a leg builds
-        // Porelo from source and installs no package - so nothing pulled dnsmasq and six egress
-        // checks failed on a machine whose firewall could open nothing.
-        assertThat(SnapshotRecipe.recipe("ubuntu")).contains("dnsmasq-base");
-        assertThat(SnapshotRecipe.recipe("fedora")).contains("dnsmasq");
+    void bringsTheForwarderPoreloStartsNoTaskWithoutAndNoResolver() {
+        // A leg installs Porelo per account, without its packages' requirements, so what a start
+        // needs comes with the snapshot. Porelo resolves a task's names itself, so no resolver
+        // does.
+        for (final String os : List.of("ubuntu", "fedora")) {
+            assertThat(SnapshotRecipe.recipe(os))
+                    .as(os)
+                    .contains(" passt ")
+                    .doesNotContain("dnsmasq");
+        }
     }
 
     @Test
@@ -86,13 +90,6 @@ class SnapshotRecipeTest {
         // and porelo doctor fails without it. Ubuntu's git carries it.
         assertThat(SnapshotRecipe.recipe("fedora"))
                 .containsPattern("dnf install [^&]* git-subtree ");
-    }
-
-    @Test
-    void refusesAResolverThatCannotOpenAnything() {
-        // Present is not enough: a dnsmasq without nftset support resolves everything and opens
-        // nothing, which fails later as a task that cannot reach a host the project declared.
-        assertThat(SnapshotRecipe.recipe("ubuntu")).contains("grep -q nftset");
     }
 
     @Test

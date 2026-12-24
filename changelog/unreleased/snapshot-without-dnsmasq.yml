@@ -1,0 +1,2 @@
+title: "The Ubuntu and Fedora snapshots a CI leg boots from no longer hold dnsmasq, and their build no longer asks for its nftset support: Porelo resolves a task's names itself. They keep `passt`, without which Porelo starts no task."
+type: changed
