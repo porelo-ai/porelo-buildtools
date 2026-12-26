@@ -258,6 +258,68 @@ class CheckSharedTest {
                 .contains("5 fault(s)");
     }
 
+    // Prevents every repository's check from going red between the release of a changed shared file
+    // and its own copy of it.
+    @Test
+    void takesTheWholeStateBeforeAndNamesItAsStillToBeCopied() throws IOException {
+        final Path folder = before();
+
+        assertThat(check(List.of(), directory)).as(stderr()).isEqualTo(0);
+        assertThat(stdout())
+                .containsOnlyOnce("OLD   " + folder + " is the shared " + CheckShared.FETCH)
+                .contains("still to be copied");
+        assertThat(check(List.of(folder.resolve("porelo-packages.sh")), directory))
+                .as("a file of it named itself: " + stderr())
+                .isEqualTo(0);
+    }
+
+    // Prevents a folder no repository ever ran as a whole from passing, one file from each state.
+    @Test
+    void refusesAFolderThatMixesTheTwoStates() throws IOException {
+        final String list = "mirrors/ubuntu-arm64.list";
+        final String script = "porelo-packages.sh";
+
+        final Path folder = before();
+        Files.writeString(folder.resolve(list), sharedFetch(list));
+        assertThat(check(List.of(), directory))
+                .as("the new list beside the old script")
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).contains(folder.resolve(script) + ":");
+
+        err.reset();
+        before();
+        Files.writeString(folder.resolve(script), sharedFetch(script));
+        assertThat(check(List.of(), directory))
+                .as("the new script without its list")
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).contains(folder.resolve(list) + ": missing");
+    }
+
+    @Test
+    void refusesTheStateBeforeWithOneByteChangedOrAFileMoreOrLess() throws IOException {
+        final Path folder = before();
+        Files.writeString(folder.resolve("pinned.sh"), sharedPinned() + "#");
+        assertThat(check(List.of(), directory)).as("one byte").isEqualTo(Stop.REFUSED);
+
+        before();
+        Files.writeString(folder.resolve("own.sh"), "echo own\n");
+        assertThat(check(List.of(), directory)).as("a file more").isEqualTo(Stop.REFUSED);
+
+        before();
+        Files.createDirectory(folder.resolve("extra"));
+        assertThat(check(List.of(), directory)).as("a folder more").isEqualTo(Stop.REFUSED);
+
+        before();
+        Files.delete(folder.resolve("wrapper-dist.sh"));
+        assertThat(check(List.of(), directory)).as("a file less").isEqualTo(Stop.REFUSED);
+
+        before();
+        final Path elsewhere = directory.resolve("elsewhere.sh");
+        Files.move(folder.resolve("pinned.sh"), elsewhere);
+        Files.createSymbolicLink(folder.resolve("pinned.sh"), elsewhere);
+        assertThat(check(List.of(), directory)).as("a link").isEqualTo(Stop.REFUSED);
+    }
+
     // Prevents a repository without AGENTS.md (porelo-parent) from having its shared files checked
     // nowhere: the call that names nothing checks what the repository holds.
     @Test
@@ -816,6 +878,25 @@ class CheckSharedTest {
             Files.writeString(file, sharedFetch(shared), StandardCharsets.UTF_8);
         }
         return Files.writeString(root.resolve(PINNED), text, StandardCharsets.UTF_8);
+    }
+
+    /** The whole shared folder as it was before its last change, in place of what is there. */
+    private Path before() throws IOException {
+        final Path folder = directory.resolve(CheckShared.FETCH);
+        if (Files.exists(folder)) {
+            try (java.util.stream.Stream<Path> held = Files.walk(folder)) {
+                for (final Path path : held.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                    Files.delete(path);
+                }
+            }
+        }
+        pinned(sharedPinned());
+        Files.delete(folder.resolve("mirrors/ubuntu-arm64.list"));
+        Files.copy(
+                Path.of("src/test/resources/shared-before/porelo-packages.txt"),
+                folder.resolve("porelo-packages.sh"),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        return folder;
     }
 
     private static String sharedPinned() {

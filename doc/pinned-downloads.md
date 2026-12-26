@@ -166,6 +166,10 @@ Beside each list put `packages/<distribution>.roots`, the packages you need, one
 resolves everything apt installs with them, once a day, on a runner of that distribution (`ubuntu-24.04`,
 `ubuntu-26.04`). A list without its roots, or roots without a list, fails the job.
 
+For arm64 add `packages/<distribution>-arm64.list` with `packages/<distribution>-arm64.roots`. The job resolves it on
+GitHub's arm64 runner of that release and opens a pull request of its own from `update/packages-<distribution>-arm64`; a
+name without that ending is x86-64's, and without such a list no arm64 runner starts.
+
 Before it opens a request, the job installs the whole list in a fresh container of the distribution, so a version that
 does not install stops the run there, named. A moved list becomes one pull request from
 `update/packages-<distribution>`, and GitHub squashes it onto main once the checks main requires are green. The job

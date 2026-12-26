@@ -5,10 +5,10 @@
 # 'uses: porelo-ai/porelo-buildtools/.github/actions/pinned-jdk@<40 hex> # vX.Y.Z' and keeps none of its own;
 # this repository's own workflows call it by './.github/actions/pinned-jdk'.
 #
-# Bootstrapped from the runner's own Java 25 (JAVA_HOME_25_X64), which runs porelo-machines once to
-# install the pinned one; nothing that JDK compiles is published. Needs the repository checked out. How the tool is
-# reached is the input 'bootstrap'; what else differs between repositories is the other inputs, each defaulting to
-# what this repository's own Build does.
+# On Linux on x86-64 and arm64, and on Windows on x86-64. Bootstrapped from the runner's own Java 25
+# (JAVA_HOME_25_X64), which runs porelo-machines once to install the pinned one; nothing that JDK compiles is
+# published. Needs the repository checked out. How the tool is reached is the input 'bootstrap'; what else differs
+# between repositories is the other inputs, each defaulting to what this repository's own Build does.
 #
 # Also the shfmt porelo-parent pins (shfmt.version), which Spotless checks every *.sh against in validate and does not
 # download: first, since even the GraalVM's installation runs 'validate', and the tree holds shell scripts.
@@ -17,7 +17,8 @@
 # rule in pinned.sh, which PinnedRetry in porelo-pinned-rule follows too. The action finds the porelo-fetch folder
 # beside it through GITHUB_ACTION_PATH, never through the caller's checkout, and uses only what the runners of
 # GitHub and of Forgejo both set: GITHUB_ACTION_PATH, RUNNER_TEMP, GITHUB_SERVER_URL, github.token and the runner's
-# JAVA_HOME_25_X64, besides the job's own environment.
+# JAVA_HOME_25_X64, besides the job's own environment. On arm64 every cache key starts with 'arm64-': a job that
+# prunes keeps only the newest entry under a prefix, and two jobs of one run would share the Maven key.
 #
 # Called remotely on a Forgejo runner (v13.2.0), the action's Post step fails creating the .claude/skills link this
 # repository holds, which the same action without the link does not; the nested cache's Post then does not run and the
@@ -58,7 +59,7 @@ inputs:
     shfmt-pin-file:
         description: >-
             A file of the checkout holding one line, the shfmt's URL and its sha256, to install instead of the pin kept
-            in this action. Empty means the pin of this action.
+            in this action. It names the file of the runner's own processor. Empty means the pin of this action.
         default: ''
     snapshot-registry-check:
         description: >-
@@ -94,6 +95,18 @@ outputs:
 runs:
     using: composite
     steps:
+        # What differs by the processor, asked once: the pins below exist for these two alone.
+        - name: The runner's processor
+          id: runner
+          shell: bash
+          run: |
+              set -eu
+              case "$(uname -m)" in
+                  x86_64) echo "cache=" >> "$GITHUB_OUTPUT" ;;
+                  aarch64) echo "cache=arm64-" >> "$GITHUB_OUTPUT" ;;
+                  *) echo "::error::nothing is pinned for the processor $(uname -m), only for x86_64 and aarch64"; exit 1 ;;
+              esac
+
         # An input this action does not know is refused before anything runs, never read as a default.
         - name: Check the inputs
           shell: bash
@@ -136,7 +149,7 @@ runs:
                   fi
               done
 
-        # The local Maven repository, restored by its prefix and never saved here: build.yml's build job saves it
+        # The local Maven repository, restored by its prefix and never saved here: build.yml's build and arm64 jobs save it
         # with maven-cache-keep as its last step, holding only what it read, so old versions do not pile up. Keyed by
         # the run and its attempt, so a run that fetched what a moved parent or BOM brought can save it: an existing
         # key is never saved over, and the poms alone do not say what they resolve to.
@@ -145,10 +158,10 @@ runs:
           id: maven-cache
           with:
               path: ~/.m2/repository
-              key: maven-${{ runner.os }}-${{ hashFiles(inputs.pom-files) }}-${{ github.run_id }}-${{ github.run_attempt }}
+              key: ${{ steps.runner.outputs.cache }}maven-${{ runner.os }}-${{ hashFiles(inputs.pom-files) }}-${{ github.run_id }}-${{ github.run_attempt }}
               restore-keys: |
-                  maven-${{ runner.os }}-${{ hashFiles(inputs.pom-files) }}-
-                  maven-${{ runner.os }}-
+                  ${{ steps.runner.outputs.cache }}maven-${{ runner.os }}-${{ hashFiles(inputs.pom-files) }}-
+                  ${{ steps.runner.outputs.cache }}maven-${{ runner.os }}-
 
         # Every restored file is marked unread, at the epoch: the runner's relatime then records the first read of each,
         # and maven-cache-keep keeps only the files read after this step.
@@ -183,7 +196,7 @@ runs:
           id: wrapper-cache
           with:
               path: ~/.m2/wrapper
-              key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+              key: ${{ steps.runner.outputs.cache }}maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
         # Every pinned download is kept by its digest and checked again after a cache hit; pinned.sh beside this file
         # holds the one rule by which a download is tried again (about 15 minutes of pauses before red). The key is the
@@ -194,11 +207,14 @@ runs:
           shell: bash
           env:
               PIN_FILE: ${{ inputs.shfmt-pin-file }}
+              CACHE: ${{ steps.runner.outputs.cache }}
           run: |
               set -eu
               if [ -n "$PIN_FILE" ]; then
                   [ -f "$PIN_FILE" ] || { echo "::error::the shfmt pin file $PIN_FILE is missing"; exit 1; }
-                  echo "key=pinned-shfmt-$(sha256sum -- "$PIN_FILE" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+                  echo "key=${CACHE}pinned-shfmt-$(sha256sum -- "$PIN_FILE" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+              elif [ "$CACHE" = arm64- ]; then
+                  echo "key=arm64-pinned-shfmt-5f3fe3fa6a9f766e6a182ba79a94bef8afedafc57db0b1ad32b0f67fae971ba4" >> "$GITHUB_OUTPUT"
               else
                   echo "key=pinned-shfmt-d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea" >> "$GITHUB_OUTPUT"
               fi
@@ -216,6 +232,7 @@ runs:
           shell: bash
           env:
               PIN_FILE: ${{ inputs.shfmt-pin-file }}
+              CACHE: ${{ steps.runner.outputs.cache }}
               # The job's token, for a download from https://github.com alone; none on a host's forge.
               PORELO_PINNED_GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}
           run: |
@@ -228,9 +245,15 @@ runs:
                   pinned_fetch "$url" "$sha256" "$HOME/.cache/porelo-pinned/shfmt/shfmt"
               else
                   VERSION=3.12.0
-                  pinned_fetch "https://github.com/mvdan/sh/releases/download/v$VERSION/shfmt_v${VERSION}_linux_amd64" \
-                      d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea \
-                      "$HOME/.cache/porelo-pinned/shfmt/shfmt"
+                  if [ "$CACHE" = arm64- ]; then
+                      pinned_fetch "https://github.com/mvdan/sh/releases/download/v$VERSION/shfmt_v${VERSION}_linux_arm64" \
+                          5f3fe3fa6a9f766e6a182ba79a94bef8afedafc57db0b1ad32b0f67fae971ba4 \
+                          "$HOME/.cache/porelo-pinned/shfmt/shfmt"
+                  else
+                      pinned_fetch "https://github.com/mvdan/sh/releases/download/v$VERSION/shfmt_v${VERSION}_linux_amd64" \
+                          d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea \
+                          "$HOME/.cache/porelo-pinned/shfmt/shfmt"
+                  fi
               fi
               mkdir -p "$RUNNER_TEMP/bin"
               install -m 0755 "$HOME/.cache/porelo-pinned/shfmt/shfmt" "$RUNNER_TEMP/bin/shfmt"
@@ -329,7 +352,7 @@ runs:
           id: graalvm-cache
           with:
               path: ~/.cache/porelo-pinned/graalvm
-              key: pinned-graalvm-${{ steps.graalvm-pin.outputs.sha256 }}
+              key: ${{ steps.runner.outputs.cache }}pinned-graalvm-${{ steps.graalvm-pin.outputs.sha256 }}
 
         - name: Install the pinned GraalVM
           if: inputs.build-tool == 'maven'
@@ -355,7 +378,7 @@ runs:
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ~/.cache/porelo-pinned/graalvm
-              key: pinned-graalvm-${{ steps.graalvm-pin.outputs.sha256 }}
+              key: ${{ steps.runner.outputs.cache }}pinned-graalvm-${{ steps.graalvm-pin.outputs.sha256 }}
 
         # Gradle's distribution and the libraries, between runs. Never the IDEs: three of them, zipped and unpacked, are
         # some 17 GB, and restoring them filled the runner's disk before the job could make room. An exclusion only
@@ -368,8 +391,8 @@ runs:
                   !~/.gradle/caches/modules-2/files-2.1/idea
                   ~/.gradle/caches/modules-2/metadata-*
                   ~/.gradle/wrapper
-              key: gradle-libraries-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '*.gradle.kts', 'gradle.properties') }}
-              restore-keys: gradle-libraries-${{ runner.os }}-
+              key: ${{ steps.runner.outputs.cache }}gradle-libraries-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '*.gradle.kts', 'gradle.properties') }}
+              restore-keys: ${{ steps.runner.outputs.cache }}gradle-libraries-${{ runner.os }}-
 
         # gradlew runs gradle-wrapper.jar; it is checked before it first runs, against a digest kept in the repository
         # and moved with the wrapper, so no list is fetched for it.

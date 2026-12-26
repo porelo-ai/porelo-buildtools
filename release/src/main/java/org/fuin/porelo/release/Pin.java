@@ -438,10 +438,14 @@ public record Pin(
                             ex);
                 }
             }
+            if (words.length == 3 && "manifest".equals(words[0])) {
+                return new Manifest(words[1], words[2]);
+            }
             throw Stop.refused(
                     where
                             + " is 'sums <url> <asset>', 'sha256-file <url>', 'github-asset <release api url>"
-                            + " <asset pattern>' or 'none', each with {version} where the release goes; found: "
+                            + " <asset pattern>', 'manifest <url> <platform>' or 'none', each with"
+                            + " {version} where the release goes; found: "
                             + spec);
         }
 
@@ -472,5 +476,14 @@ public record Pin(
          * @param name the pattern the asset's whole name matches
          */
         record GithubAsset(String template, Pattern name) implements PinDigest {}
+
+        /**
+         * One platform's checksum in a JSON manifest published per release, as {@link
+         * Digests#fromManifest} reads it.
+         *
+         * @param template the manifest's address, with {@code {version}}
+         * @param platform the build whose checksum is read, for example {@code linux-arm64}
+         */
+        record Manifest(String template, String platform) implements PinDigest {}
     }
 }

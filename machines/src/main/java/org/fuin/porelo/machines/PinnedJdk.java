@@ -55,10 +55,11 @@ import org.jspecify.annotations.Nullable;
  * brings it back. A cached archive is hashed again before it is used; one that does not match is
  * deleted and fetched anew, never unpacked.
  *
- * <p><strong>Linux and Windows, x64 alone.</strong> The running system picks the archive: the
- * tar.gz on Linux, unpacked by {@code tar}, and the zip of the same release on Windows, unpacked by
- * {@link ArchiveUnpacker}, where an entry that would land outside the JDK's directory is refused.
- * Any other system or architecture is refused rather than handed a JDK it cannot run.
+ * <p><strong>Linux on x86-64 and arm64, Windows on x86-64 alone.</strong> The running system picks
+ * the archive: the tar.gz of its processor on Linux, unpacked by {@code tar}, and the zip of the
+ * same release on Windows, unpacked by {@link ArchiveUnpacker}, where an entry that would land
+ * outside the JDK's directory is refused. Any other system or architecture is refused rather than
+ * handed a JDK it cannot run.
  *
  * <p><strong>With the job's token, to github.com alone.</strong> On GitHub, a download from {@code
  * https://github.com} goes with the job's token, so GitHub counts it against the job's own limit
@@ -168,6 +169,9 @@ final class PinnedJdk {
         /** Linux on x86-64: the tar.gz. */
         LINUX_X64(".tar.gz", List.of("java", "native-image")),
 
+        /** Linux on arm64: the tar.gz of the same release. */
+        LINUX_ARM64(".tar.gz", List.of("java", "native-image")),
+
         /** Windows on x86-64: the zip of the same release. */
         WINDOWS_X64(".zip", List.of("java.exe", "native-image.cmd"));
 
@@ -203,6 +207,9 @@ final class PinnedJdk {
             if (x64 && "Linux".equals(os)) {
                 return LINUX_X64;
             }
+            if ("aarch64".equals(arch) && "Linux".equals(os)) {
+                return LINUX_ARM64;
+            }
             if (x64 && os.startsWith("Windows")) {
                 return WINDOWS_X64;
             }
@@ -211,15 +218,24 @@ final class PinnedJdk {
                             + os
                             + " on "
                             + arch
-                            + "; there is one for Linux and Windows on x86-64");
+                            + "; there is one for Linux on x86-64 and arm64, and for Windows on"
+                            + " x86-64");
         }
 
         String url(SnapshotRecipe.Contents contents) {
-            return this == WINDOWS_X64 ? contents.graalvmWindowsUrl() : contents.graalvmUrl();
+            return switch (this) {
+                case LINUX_X64 -> contents.graalvmUrl();
+                case LINUX_ARM64 -> contents.graalvmArm64Url();
+                case WINDOWS_X64 -> contents.graalvmWindowsUrl();
+            };
         }
 
         String sha256(SnapshotRecipe.Contents contents) {
-            return this == WINDOWS_X64 ? contents.graalvmWindowsSha256() : contents.graalvmSha256();
+            return switch (this) {
+                case LINUX_X64 -> contents.graalvmSha256();
+                case LINUX_ARM64 -> contents.graalvmArm64Sha256();
+                case WINDOWS_X64 -> contents.graalvmWindowsSha256();
+            };
         }
     }
 
@@ -469,7 +485,7 @@ final class PinnedJdk {
         for (final String tool : platform.tools) {
             final Path file = home.resolve("bin").resolve(tool);
             if (!Files.isRegularFile(file)
-                    || (platform == Platform.LINUX_X64 && !Files.isExecutable(file))) {
+                    || (platform != Platform.WINDOWS_X64 && !Files.isExecutable(file))) {
                 throw new IOException(
                         platform.url(contents) + " unpacked to no bin/" + tool + " in " + home);
             }

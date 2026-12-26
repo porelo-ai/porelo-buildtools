@@ -49,6 +49,8 @@ final class SnapshotRecipe {
      * @param graalvmVersion the JDK's version, as the release tooling moves it
      * @param graalvmUrl where the JDK archive is downloaded
      * @param graalvmSha256 its digest
+     * @param graalvmArm64Url where the same release's Linux arm64 archive is downloaded
+     * @param graalvmArm64Sha256 that archive's digest
      * @param graalvmWindowsUrl where the same release's Windows x64 zip is downloaded
      * @param graalvmWindowsSha256 that zip's digest
      * @param images the base images, pulled once here rather than per run
@@ -58,6 +60,8 @@ final class SnapshotRecipe {
             String graalvmVersion,
             String graalvmUrl,
             String graalvmSha256,
+            String graalvmArm64Url,
+            String graalvmArm64Sha256,
             String graalvmWindowsUrl,
             String graalvmWindowsSha256,
             List<Image> images,
@@ -96,6 +100,8 @@ final class SnapshotRecipe {
         static Contents of(java.util.function.Function<String, @Nullable String> values) {
             final String url = address(values, "graalvm.url");
             final String sha256 = digest(values, "graalvm.sha256");
+            final String arm64Url = address(values, "graalvm.linux-arm64.url");
+            final String arm64Sha256 = digest(values, "graalvm.linux-arm64.sha256");
             final String windowsUrl = address(values, "graalvm.windows.url");
             final String windowsSha256 = digest(values, "graalvm.windows.sha256");
             final List<Image> images = new java.util.ArrayList<>();
@@ -109,6 +115,8 @@ final class SnapshotRecipe {
                     value(values, "graalvm.version"),
                     url,
                     sha256,
+                    arm64Url,
+                    arm64Sha256,
                     windowsUrl,
                     windowsSha256,
                     List.copyOf(images),

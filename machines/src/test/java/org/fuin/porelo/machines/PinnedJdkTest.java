@@ -30,6 +30,9 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class PinnedJdkTest {
 
+    private static final String ARM64_URL =
+            "https://github.example/graalvm-community-jdk_linux-aarch64_bin.tar.gz";
+
     private static final String WINDOWS_URL =
             "https://github.example/graalvm-community-jdk_windows-x64_bin.zip";
 
@@ -179,17 +182,57 @@ class PinnedJdkTest {
     @Test
     void theRunningSystemPicksTheArchiveAndAnyOtherIsRefused() throws IOException {
         assertThat(PinnedJdk.Platform.of("Linux", "amd64")).isEqualTo(PinnedJdk.Platform.LINUX_X64);
+        assertThat(PinnedJdk.Platform.of("Linux", "aarch64"))
+                .isEqualTo(PinnedJdk.Platform.LINUX_ARM64);
         assertThat(PinnedJdk.Platform.of("Windows Server 2025", "amd64"))
                 .isEqualTo(PinnedJdk.Platform.WINDOWS_X64);
         for (final String[] other :
                 new String[][] {
-                    {"Linux", "aarch64"}, {"Mac OS X", "x86_64"}, {"Windows 11", "aarch64"}
+                    {"Linux", "riscv64"}, {"Mac OS X", "x86_64"}, {"Windows 11", "aarch64"}
                 }) {
             assertThatThrownBy(() -> PinnedJdk.Platform.of(other[0], other[1]))
                     .as("%s on %s gets no JDK it cannot run", other[0], other[1])
                     .isInstanceOf(IOException.class)
                     .hasMessageContaining("no GraalVM is pinned for");
         }
+    }
+
+    // Prevents an arm64 runner from getting the x86-64 archive, or its own one unchecked.
+    @Tag("integration")
+    @Test
+    void installsTheArm64ArchiveByItsOwnDigestOnArm64() throws IOException {
+        final byte[] archive = archive("java", "native-image");
+        final java.util.List<URI> asked = new java.util.ArrayList<>();
+
+        final PinnedJdk.Installed installed =
+                PinnedJdk.install(
+                        arm64(sha256(archive)),
+                        PinnedJdk.Platform.LINUX_ARM64,
+                        dir.resolve("jdk"),
+                        (address, into) -> {
+                            asked.add(address);
+                            into.write(archive);
+                        },
+                        null,
+                        time -> {},
+                        line -> {});
+
+        assertThat(asked).containsExactly(URI.create(ARM64_URL));
+        assertThat(installed.home().resolve("bin/java")).isExecutable();
+        assertThatThrownBy(
+                        () ->
+                                PinnedJdk.install(
+                                        arm64("0".repeat(64)),
+                                        PinnedJdk.Platform.LINUX_ARM64,
+                                        dir.resolve("other"),
+                                        (address, into) -> into.write(archive),
+                                        null,
+                                        time -> {},
+                                        line -> {}))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("not the pinned")
+                .hasMessageContaining("nothing was installed");
+        assertThat(dir.resolve("other/bin")).doesNotExist();
     }
 
     @Tag("integration")
@@ -779,15 +822,21 @@ class PinnedJdkTest {
         }
 
         assertThat(code).isZero();
-        assertThat(printed.toString(StandardCharsets.UTF_8))
-                .isEqualTo(SnapshotRecipe.Contents.pinned().graalvmSha256() + "\n");
+        assertThat(printed.toString(StandardCharsets.UTF_8)).isEqualTo(digestHere() + "\n");
+    }
+
+    /** The digest pinned for the Linux processor this test runs on. */
+    private static String digestHere() {
+        final SnapshotRecipe.Contents pinned = SnapshotRecipe.Contents.pinned();
+        return System.getProperty("os.arch").equals("aarch64")
+                ? pinned.graalvmArm64Sha256()
+                : pinned.graalvmSha256();
     }
 
     @Test
     void consultsTheCacheItIsGiven() throws IOException {
         final Path cache = Files.createDirectories(dir.resolve("cache"));
-        final Path cached =
-                cache.resolve(SnapshotRecipe.Contents.pinned().graalvmSha256() + ".tar.gz");
+        final Path cached = cache.resolve(digestHere() + ".tar.gz");
         Files.writeString(cached, "not the pinned archive");
         final AtomicInteger attempts = new AtomicInteger();
 
@@ -936,11 +985,21 @@ class PinnedJdkTest {
 
     // The Windows zip pinned with one digest, the Linux archive with another.
     private static SnapshotRecipe.Contents windows(String windows, String linux) {
+        return each(linux, "a".repeat(64), windows);
+    }
+
+    // The arm64 archive pinned with one digest, the others with another.
+    private static SnapshotRecipe.Contents arm64(String arm64) {
+        return each("a".repeat(64), arm64, "a".repeat(64));
+    }
+
+    private static SnapshotRecipe.Contents each(String linux, String arm64, String windows) {
         final Map<String, String> values = new java.util.HashMap<>();
         for (final String key :
                 new String[] {
                     "graalvm.version",
                     "graalvm.url",
+                    "graalvm.linux-arm64.url",
                     "graalvm.windows.url",
                     "image.ubuntu",
                     "image.ubuntu.digest",
@@ -952,6 +1011,7 @@ class PinnedJdkTest {
             values.put(key, contentsValue(key));
         }
         values.put("graalvm.sha256", linux);
+        values.put("graalvm.linux-arm64.sha256", arm64);
         values.put("graalvm.windows.sha256", windows);
         return SnapshotRecipe.Contents.of(values::get);
     }
@@ -960,6 +1020,7 @@ class PinnedJdkTest {
         return switch (key) {
             case "graalvm.version" -> "25.4.4.1.1";
             case "graalvm.url" -> URL;
+            case "graalvm.linux-arm64.url" -> ARM64_URL;
             case "graalvm.windows.url" -> WINDOWS_URL;
             case "image.ubuntu" -> "docker.io/library/ubuntu:24.04";
             case "image.ubuntu.digest" -> "sha256:" + "c".repeat(64);
@@ -979,6 +1040,10 @@ class PinnedJdkTest {
                                 "graalvm.url",
                                 URL,
                                 "graalvm.sha256",
+                                sha256,
+                                "graalvm.linux-arm64.url",
+                                ARM64_URL,
+                                "graalvm.linux-arm64.sha256",
                                 sha256,
                                 "graalvm.windows.url",
                                 WINDOWS_URL,

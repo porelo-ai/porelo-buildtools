@@ -1,4 +1,4 @@
-# The local Maven repository pinned-jdk restored, saved as build.yml's build job's last step with only what this job
+# The local Maven repository pinned-jdk restored, saved as the last step of build.yml's build and arm64 jobs with only what this job
 # read: this repository's own modules and every version directory with no file read since pinned-jdk marked them
 # unread are dropped first, so an entry restored by its prefix carries no old version into the next. build.yml's prune
 # job then deletes the entries it replaces. It is saved only when the job fetched a jar or a pom after the restore:

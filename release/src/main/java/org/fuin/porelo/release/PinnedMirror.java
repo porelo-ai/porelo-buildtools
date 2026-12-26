@@ -112,9 +112,9 @@ final class PinnedMirror {
     }
 
     /**
-     * Every file a porelo-buildtools checkout fetches by the pinned rule: the GraalVM for Linux and
-     * Windows from {@code machines/pom.xml}, shfmt from the {@code pinned-jdk} action, and the musl
-     * toolchain and zlib from the musl installer.
+     * Every file a porelo-buildtools checkout fetches by the pinned rule: the GraalVM for Linux on
+     * both processors and for Windows from {@code machines/pom.xml}, shfmt from the {@code
+     * pinned-jdk} action, and the musl toolchain and zlib from the musl installer.
      *
      * @param root the checkout
      * @return the pins, in that order
@@ -131,6 +131,12 @@ final class PinnedMirror {
                         machines.file()));
         pins.add(
                 pin(
+                        "GraalVM for Linux on arm64",
+                        machines.required("machines.graalvm.linux-arm64.url"),
+                        machines.required("machines.graalvm.linux-arm64.sha256"),
+                        machines.file()));
+        pins.add(
+                pin(
                         "GraalVM for Windows",
                         machines.required("machines.graalvm.windows.url"),
                         machines.required("machines.graalvm.windows.sha256"),
@@ -139,19 +145,8 @@ final class PinnedMirror {
         final String steps = read(action);
         final String shfmt =
                 found(steps, "VERSION=([0-9][0-9A-Za-z.-]*)\\n", action, "shfmt's VERSION");
-        final Matcher fetch =
-                Pattern.compile(
-                                "pinned_fetch \"(https://github\\.com/mvdan/sh/[^\"]+)\" \\\\\\n\\s*([0-9a-f]{64})")
-                        .matcher(steps);
-        if (!fetch.find()) {
-            throw Stop.refused(action + " names no pinned_fetch of shfmt with its sha256");
-        }
-        pins.add(
-                pin(
-                        "shfmt",
-                        fetch.group(1).replace("${VERSION}", shfmt).replace("$VERSION", shfmt),
-                        fetch.group(2),
-                        action));
+        pins.add(shfmt(steps, "amd64", "shfmt", shfmt, action));
+        pins.add(shfmt(steps, "arm64", "shfmt for arm64", shfmt, action));
         final Path installer =
                 root.resolve(
                         Path.of(
@@ -181,6 +176,29 @@ final class PinnedMirror {
                         found(musl, "(?m)^ZLIB_SHA256=(\\S+)$", installer, "ZLIB_SHA256"),
                         installer));
         return List.copyOf(pins);
+    }
+
+    /** The one shfmt the action fetches for a processor, as the release names it. */
+    private static Pin shfmt(
+            String steps, String processor, String what, String version, Path action) throws Stop {
+        final Matcher fetch =
+                Pattern.compile(
+                                "pinned_fetch \"(https://github\\.com/mvdan/sh/[^\"]+_linux_"
+                                        + processor
+                                        + ")\" \\\\\\n\\s*([0-9a-f]{64})")
+                        .matcher(steps);
+        if (!fetch.find()) {
+            throw Stop.refused(
+                    action
+                            + " names no pinned_fetch of shfmt for "
+                            + processor
+                            + " with its sha256");
+        }
+        return pin(
+                what,
+                fetch.group(1).replace("${VERSION}", version).replace("$VERSION", version),
+                fetch.group(2),
+                action);
     }
 
     /**

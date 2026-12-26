@@ -23,8 +23,8 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
 
 - **Maven's own requests** are bounded in `.mvn/jvm.config`: 30 s to connect and 60 s without an answer. The bound is per
   request, not per build: a build that asks a stalled host for several files waits for each.
-- It is restored by its prefix in every job, and saved by the build job alone with `maven-cache-keep` as its last
-  step.
+- It is restored by its prefix in every job, and saved by the build job alone, on each processor its own, with
+  `maven-cache-keep` as its last step.
 - Before the save, this repository's own modules at its version go, and so does every version directory in which the
   job read no file. `pinned-jdk` marks each restored file unread, and the runner records the first read.
 - A directory is kept whole, since Maven only asks whether a jar exists.
@@ -39,10 +39,11 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
 ### The `prune` job
 
 - **What it deletes:** build.yml's `prune` job deletes every older entry under each prefix, `maven-Linux-`,
-  `maven-wrapper-Linux-`, `pinned-shfmt-` and `pinned-graalvm-`, of the Build's own ref only.
+  `maven-wrapper-Linux-`, `pinned-shfmt-` and `pinned-graalvm-`, and under the same four with `arm64-` before them, of
+  the Build's own ref only.
 - **What it keeps:** the key the build restored or saved. It deletes nothing of a prefix whose key is not stored for
   that ref.
-- **Scope:** it takes only those four prefixes, each with a key of its own.
+- **Scope:** it takes only those prefixes, each with a key of its own.
 - **A job of its own,** since no code it fetches runs beside a token that deletes.
 - **Elsewhere:** on another forge it does not run; that forge ages its caches out by its own rule.
 - **Failures:** a deletion that fails is a warning and the Build stays green.
@@ -51,8 +52,8 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
 
 ### What `porelo-machines jdk` installs
 
-- **The archive pinned for the system it runs on:** the tar.gz on Linux x86-64, the zip of the same release on Windows
-  x86-64, each checked against its own digest before anything is unpacked.
+- **The archive pinned for the system it runs on:** the tar.gz on Linux x86-64 and another on Linux arm64, the zip of
+  the same release on Windows x86-64, each checked against its own digest before anything is unpacked.
 - **Any other system or architecture** is refused.
 - **On Windows** the zip is unpacked by the command itself, and an entry that would land outside the JDK's directory is
   refused.
@@ -63,11 +64,15 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
   `; JAVA_HOME and PATH set for the rest of the job` after it under `--github`.
 - **`--print-sha256`** prints that system's digest alone.
 
-### One pin for both builds
+### One pin for every build of a release
 
-`porelo.release.pin.graalvm.also` names `windows`, and its `also.windows.digest`, `.sha256` and `.url` say where its
-digest is read and which properties it is written to. The pin's update reads every build of the release before it
-writes anything, so a release without the Windows zip moves neither.
+`porelo.release.pin.graalvm.also` names `linux-arm64 windows`, and `also.<build>.digest`, `.sha256` and `.url` say where
+each one's digest is read and which properties it is written to. The pin's update reads every build of the release
+before it writes anything, so a release that lacks one moves none.
+
+A vendor that publishes one JSON manifest per release is read by `manifest <url> <platform>`, with `{version}` in the
+address: the digest is `platforms.<platform>.checksum`. A pin with one such line for `linux-x64` and one for
+`linux-arm64` under `also` moves both together.
 
 ### The floor
 
@@ -171,7 +176,7 @@ one rule holds both to the same base, the same 10 min, `PinnedRetry.FIRST_SOURCE
 ### How the mirror is filled
 
 `porelo-release pinned-mirror [<root>]`, run in a porelo-buildtools checkout, reads every file the checkout pins: the
-GraalVM for Linux and Windows from `machines/pom.xml`, shfmt from `.github/actions/pinned-jdk/action.yml`, and the
+GraalVM for Linux on both processors and for Windows from `machines/pom.xml`, both shfmt files from `.github/actions/pinned-jdk/action.yml`, and the
 musl toolchain and its zlib from the musl installer, and every image `machines/pom.xml` pins as `machines.image.*`
 with its `.digest`; then every pin `downloads.yml` names. For each file:
 
@@ -244,10 +249,13 @@ machine's, since the whole index is copied.
 ## Packages by the shared mirror lists
 
 `porelo-packages.sh` installs pinned packages of Ubuntu, Debian and Fedora through lists of mirrors that are the same for
-every repository (`mirrors/ubuntu.list`, `debian.list`, `debian-security.list`, `fedora.list`).
+every repository (`mirrors/ubuntu.list`, `ubuntu-arm64.list`, `debian.list`, `debian-security.list`, `fedora.list`).
 
 - **The machine's own distribution only:** `<distribution>` must be what `/etc/os-release` says; another is refused
-  before anything is written. Only x86_64 has lists.
+  before anything is written. x86_64 and aarch64 have lists; any other processor is refused too.
+- **arm64:** Ubuntu's arm64 packages lie in the ports archive, so an arm64 machine reads `ubuntu-arm64.list`; Fedora's
+  mirrors serve both under paths of their own, and Debian's archive serves both. The key of the package cache names
+  arm64; x86-64's has no word for it and does not depend on the arm64 list.
 - **apt** reads each list as `mirror+file:` in order of the priority on each line, in a deb822 source of its own
   (`ubuntu.sources`, or `debian.sources` with a second one for Debian's security archive). With `Acquire::Retries "2"`
   and a 30 s timeout, a mirror that refuses or stalls is left for the next; a mirror that does not

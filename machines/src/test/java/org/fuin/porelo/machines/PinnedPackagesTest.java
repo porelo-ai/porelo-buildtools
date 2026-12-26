@@ -268,6 +268,66 @@ class PinnedPackagesTest {
                 .noneMatch(c -> c.startsWith("apt-get"));
     }
 
+    // Prevents an arm64 machine from being pointed at an archive that serves x86-64 alone.
+    @Test
+    void onArm64UbuntuTakesThePortsListAndFedoraItsOwnPaths() throws Exception {
+        machine("ubuntu", "24.04", "noble");
+        uname("aarch64");
+
+        final Ran ubuntu = run("mirrors", "ubuntu-24.04");
+
+        assertThat(ubuntu.exit()).as(ubuntu.out()).isZero();
+        assertThat(Files.readString(dir.resolve("root/etc/apt/porelo-mirrors/ubuntu-arm64.list")))
+                .isEqualTo(Files.readString(dir.resolve("fetch/mirrors/ubuntu-arm64.list")));
+        assertThat(dir.resolve("root/etc/apt/porelo-mirrors/ubuntu.list")).doesNotExist();
+        assertThat(Files.readString(dir.resolve("root/etc/apt/sources.list.d/ubuntu.sources")))
+                .contains("URIs: mirror+file:/etc/apt/porelo-mirrors/ubuntu-arm64.list");
+
+        machine("fedora", "41", "");
+        uname("aarch64");
+        final Ran fedora = run("mirrors", "fedora-41");
+
+        assertThat(fedora.exit()).as(fedora.out()).isZero();
+        assertThat(Files.readAllLines(dir.resolve("root/etc/dnf/porelo-mirrors/fedora.list")))
+                .isNotEmpty()
+                .allSatisfy(
+                        line -> assertThat(line).endsWith("/releases/41/Everything/aarch64/os/"));
+        assertThat(Files.readAllLines(dir.resolve("root/etc/dnf/porelo-mirrors/updates.list")))
+                .isNotEmpty()
+                .allSatisfy(line -> assertThat(line).endsWith("/updates/41/Everything/aarch64/"));
+        assertThat(Files.readString(dir.resolve("root/etc/yum.repos.d/porelo-fetch.repo")))
+                .contains("RPM-GPG-KEY-fedora-41-aarch64")
+                .doesNotContain("x86_64");
+    }
+
+    // Prevents packages of one processor from being restored for the other, and every x86-64 cache
+    // from being fetched anew because of a list that processor never reads.
+    @Test
+    void theCacheIsNamedForArm64AndX8664sNameIgnoresTheArm64List() throws Exception {
+        machine("ubuntu", "24.04", "noble");
+        final String x64 = run("key", "ubuntu-24.04", "foo=1.0").out().strip();
+        list("ubuntu-arm64", "http://127.0.0.1:3/");
+
+        assertThat(run("key", "ubuntu-24.04", "foo=1.0").out().strip()).isEqualTo(x64);
+        assertThat(x64).matches("ubuntu-24\\.04-[0-9a-f]{32}");
+        uname("aarch64");
+        assertThat(run("key", "ubuntu-24.04", "foo=1.0").out().strip())
+                .matches("ubuntu-24\\.04-arm64-[0-9a-f]{32}");
+    }
+
+    // Prevents a processor without lists from being given another one's packages.
+    @Test
+    void refusesAProcessorThatIsNeitherBeforeAnyCall() throws Exception {
+        machine("ubuntu", "24.04", "noble");
+        uname("riscv64");
+
+        final Ran ran = run("install", "ubuntu-24.04", "foo=1.0");
+
+        assertThat(ran.exit()).as(ran.out()).isNotZero();
+        assertThat(ran.out()).contains("not riscv64");
+        assertThat(calls()).isEmpty();
+    }
+
     // Prevents Debian's security archive from being left out, or its sources from naming Ubuntu's.
     @Test
     void writesDebiansSourcesAndItsSecurityListAsRoot() throws Exception {
@@ -357,6 +417,8 @@ class PinnedPackagesTest {
         Files.createDirectories(dir.resolve("tmp"));
         Files.createDirectories(dir.resolve("home"));
         final String d = dir.toString();
+        // The tests' lists are x86-64's wherever they run, unless a test asks for the other.
+        uname("x86_64");
         program("sleep", "");
         program("id", "case \"$1\" in -u | -g) echo 1000 ;; *) exec /usr/bin/id \"$@\" ;; esac");
         // The script's own chown to its user would fail for a user that is not 1000.
@@ -429,6 +491,11 @@ class PinnedPackagesTest {
         program("rpm", "[ -e " + d + "/rpm/\"$2\" ]");
     }
 
+    /** What the machine says its processor is. */
+    private void uname(String processor) throws IOException {
+        program("uname", "echo " + processor);
+    }
+
     /** The versions the index serves of a package, the first being the candidate. */
     private void index(String name, String... versions) throws IOException {
         Files.createDirectories(dir.resolve("index"));
@@ -492,7 +559,8 @@ class PinnedPackagesTest {
             for (final String name : List.of("pinned.sh", "porelo-packages.sh")) {
                 Files.copy(SHARED.resolve(name), folder.resolve(name));
             }
-            for (final String name : List.of("ubuntu", "debian", "debian-security", "fedora")) {
+            for (final String name :
+                    List.of("ubuntu", "ubuntu-arm64", "debian", "debian-security", "fedora")) {
                 list(name, "http://127.0.0.1:1/", "http://127.0.0.1:2/");
             }
         }

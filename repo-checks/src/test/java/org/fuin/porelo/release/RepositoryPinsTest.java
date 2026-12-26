@@ -18,9 +18,13 @@ class RepositoryPinsTest {
         assertThat(Pin.of(machines, "graalvm").pinned()).matches("\\d+(\\.\\d+)+");
         assertThat(Pin.of(machines, "graalvm").url()).isEqualTo("machines.graalvm.url");
         assertThat(Pin.of(machines, "graalvm").also())
-                .as("the Windows zip moves with the Linux archive")
+                .as("the arm64 archive and the Windows zip move with the x86-64 one")
                 .extracting(Pin.Also::key, Pin.Also::sha256, Pin.Also::url)
                 .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(
+                                "linux-arm64",
+                                "machines.graalvm.linux-arm64.sha256",
+                                "machines.graalvm.linux-arm64.url"),
                         org.assertj.core.groups.Tuple.tuple(
                                 "windows",
                                 "machines.graalvm.windows.sha256",

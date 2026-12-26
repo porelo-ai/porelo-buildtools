@@ -79,6 +79,22 @@ class CheckLinkageTest {
                 .containsExactly("porelo needs libstdc++.so.6, and no package declares it");
     }
 
+    /** Prevents every arm64 binary from being refused for the loader glibc's own package holds. */
+    @Test
+    void takesArm64sLoaderAsDeclaredWithTheCLibraryAlone() {
+        final String arm64 =
+                DYNAMIC
+                        + " 0x0000000000000001 (NEEDED)             Shared library:"
+                        + " [ld-linux-aarch64.so.1]\n";
+        assertThat(CheckLinkage.problems("porelo", arm64, DECLARED)).isEmpty();
+        assertThat(
+                        CheckLinkage.problems(
+                                "porelo",
+                                arm64,
+                                Map.of("libz.so.1", new CheckLinkage.Declared("ZLIB", "1.2.2"))))
+                .contains("porelo needs ld-linux-aarch64.so.1, and no package declares it");
+    }
+
     @Test
     void withDeclaredOnlyALibraryNobodyDeclaresIsLeftToThePackageButTheFloorStillHolds() {
         // A package that derives its dependencies from the binary - the interface's, which links
@@ -194,6 +210,20 @@ class CheckLinkageTest {
                         "agent requires SSE4_1, so a CPU without it cannot start it",
                         "agent requires SSE4_2, so a CPU without it cannot start it",
                         "agent requires POPCNT, so a CPU without it cannot start it");
+    }
+
+    /** Prevents an arm64 image from passing that a processor of the first armv8-a cannot start. */
+    @Test
+    void holdsAnArm64ImageToFpAndAsimd() {
+        final java.util.Set<String> baseline = CheckLinkage.BASELINES.get("armv8-a");
+        assertThat(
+                        CheckLinkage.cpuProblems(
+                                "agent", "required by the image: [FP, ASIMD]", baseline))
+                .isEmpty();
+        assertThat(
+                        CheckLinkage.cpuProblems(
+                                "agent", "required by the image: [FP, ASIMD, LSE]", baseline))
+                .containsExactly("agent requires LSE, so a CPU without it cannot start it");
     }
 
     /** Prevents a failed reading from being treated as an image with no CPU requirements. */

@@ -76,7 +76,15 @@ final class CheckLinkage {
 
     /** CPU features allowed by each supported native-image architecture name. */
     static final Map<String, Set<String>> BASELINES =
-            Map.of("x86-64", Set.of("CMOV", "CX8", "FXSR", "MMX", "SSE", "SSE2"));
+            Map.of(
+                    "x86-64", Set.of("CMOV", "CX8", "FXSR", "MMX", "SSE", "SSE2"),
+                    "armv8-a", Set.of("FP", "ASIMD"));
+
+    /** The C library, whose package holds {@link #ARM64_LOADER} too. */
+    private static final String LIBC = "libc.so.6";
+
+    /** The loader an arm64 binary names among its libraries, where an x86-64 one does not. */
+    private static final String ARM64_LOADER = "ld-linux-aarch64.so.1";
 
     /** Characters read at once while looking for the embedded ASCII message. */
     static final int CPU_CHUNK_SIZE = 8192;
@@ -286,7 +294,10 @@ final class CheckLinkage {
         }
         final List<String> problems = new ArrayList<>();
         for (final String lib : needed) {
-            if (!declaredOnly && !declared.containsKey(lib)) {
+            final boolean covered =
+                    declared.containsKey(lib)
+                            || (ARM64_LOADER.equals(lib) && declared.containsKey(LIBC));
+            if (!declaredOnly && !covered) {
                 problems.add(name + " needs " + lib + ", and no package declares it");
             }
         }

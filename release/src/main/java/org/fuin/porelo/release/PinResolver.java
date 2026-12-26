@@ -54,6 +54,8 @@ public final class PinResolver {
             case PinDigest.Sha256File file -> sha256File(file.template(), version);
             case PinDigest.GithubAsset asset ->
                     githubAsset(asset.template(), asset.name(), version);
+            case PinDigest.Manifest manifest ->
+                    manifest(manifest.template(), manifest.platform(), version);
         };
     }
 
@@ -88,6 +90,16 @@ public final class PinResolver {
                                 fetch(web, address, Map.of(), version),
                                 asset.replace("{version}", version),
                                 version),
+                        null));
+    }
+
+    private Optional<Artifact> manifest(String template, String platform, String version)
+            throws Stop {
+        final URI address = URI.create(template.replace("{version}", version));
+        return Optional.of(
+                new Artifact(
+                        Digests.fromManifest(
+                                fetch(web, address, Map.of(), version), platform, version),
                         null));
     }
 

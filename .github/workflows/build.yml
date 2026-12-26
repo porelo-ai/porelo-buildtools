@@ -132,7 +132,7 @@ jobs:
                   }
 
             # The job's last step, even after a failure: the local Maven repository, when this job fetched into it, the
-            # one entry the others restore. Only this job saves it, so two jobs of one run never race for its key.
+            # one entry the others restore. Only this job saves it, and arm64 its own under another key, so no two race.
             - name: Keep the Maven repository
               id: keep
               if: always()
@@ -140,11 +140,79 @@ jobs:
               with:
                   job-status: ${{ job.status }}
 
-    # Only the newest entry of each cache the build restored or saved: the others are deleted, so a moved pin or a
+    # The same verify on GitHub's arm64 runner, with the GraalVM and the packages pinned for it. On GitHub alone: a
+    # host's forge has no arm64 runner, and publishes without it.
+    arm64:
+        name: Build and unit tests on arm64
+        if: >-
+            github.server_url == 'https://github.com'
+            && !(github.event_name == 'workflow_dispatch' && inputs.publish_only)
+        runs-on: ubuntu-26.04-arm
+        env:
+            MAVEN_SNAPSHOTS_URL: ${{ vars.MAVEN_SNAPSHOTS_URL }}
+            PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+        timeout-minutes: 35
+        permissions:
+            contents: read
+        outputs:
+            maven: ${{ steps.keep.outputs.key || steps.jdk.outputs.maven }}
+            wrapper: ${{ steps.jdk.outputs.wrapper }}
+            shfmt: ${{ steps.jdk.outputs.shfmt }}
+            graalvm: ${{ steps.jdk.outputs.graalvm }}
+        steps:
+            - name: A forge names its registry and its token
+              env:
+                  SERVER_URL: ${{ github.server_url }}
+              run: |
+                  [ "$SERVER_URL" != 'https://github.com' ] || exit 0
+                  [ -n "$MAVEN_SNAPSHOTS_URL" ] || { echo "::error::MAVEN_SNAPSHOTS_URL is empty on $SERVER_URL"; exit 1; }
+                  [ -n "$PORELO_PACKAGES_READ_TOKEN" ] || { echo "::error::PORELO_PACKAGES_READ_TOKEN is empty on $SERVER_URL"; exit 1; }
+
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: The pinned GraalVM
+              id: jdk
+              uses: ./.github/actions/pinned-jdk
+
+            # A package no test needs and the image does not hold: it shows that a pin comes from the arm64 mirrors.
+            - uses: ./.github/actions/porelo-fetch/packages
+              with:
+                  packages: hello=2.10-5build1
+
+            # As in the build job.
+            - name: The tools the package tests build and read with
+              id: package-tools
+              run: |
+                  set -eu
+                  for tool in dpkg-deb tar cpio rpm rpm2cpio rpmbuild; do
+                      command -v "$tool" > /dev/null || { echo "missing=yes" >> "$GITHUB_OUTPUT"; exit 0; }
+                  done
+
+            - if: steps.package-tools.outputs.missing == 'yes'
+              uses: ./.github/actions/porelo-fetch/packages
+              with:
+                  packages: |
+                      rpm=6.0.1-1build1
+                      rpm2cpio=6.0.1-1build1
+
+            - name: Build and unit tests
+              timeout-minutes: 20
+              run: ./mvnw -B verify -s settings.xml
+
+            - name: Keep the Maven repository
+              id: keep
+              if: always()
+              uses: ./.github/actions/maven-cache-keep
+              with:
+                  job-status: ${{ job.status }}
+
+    # Only the newest entry of each cache the builds restored or saved: the others are deleted, so a moved pin or a
     # changed pom leaves no old copy behind. A job of its own, as no code it fetches runs beside a token that deletes.
     # Only this ref's entries go. Another forge ages its caches out by its own rule.
     prune:
-        needs: build
+        needs: [build, arm64]
         if: ${{ !cancelled() && needs.build.result != 'skipped' && github.server_url == 'https://github.com' }}
         runs-on: ubuntu-26.04
         timeout-minutes: 5
@@ -160,6 +228,10 @@ jobs:
                       maven-wrapper-${{ runner.os }}- ${{ needs.build.outputs.wrapper }}
                       pinned-shfmt- ${{ needs.build.outputs.shfmt }}
                       pinned-graalvm- ${{ needs.build.outputs.graalvm }}
+                      arm64-maven-${{ runner.os }}- ${{ needs.arm64.outputs.maven }}
+                      arm64-maven-wrapper-${{ runner.os }}- ${{ needs.arm64.outputs.wrapper }}
+                      arm64-pinned-shfmt- ${{ needs.arm64.outputs.shfmt }}
+                      arm64-pinned-graalvm- ${{ needs.arm64.outputs.graalvm }}
               run: |
                   set -euo pipefail
                   while read -r prefix keep; do
@@ -167,8 +239,8 @@ jobs:
                       if [ -z "${keep:-}" ]; then
                           continue
                       fi
-                      # The build's outputs are its own words: only the four prefixes, each with a key of its own.
-                      case $prefix in
+                      # The builds' outputs are their own words: only the four prefixes, each with a key of its own.
+                      case ${prefix#arm64-} in
                           maven-Linux- | maven-wrapper-Linux- | pinned-shfmt- | pinned-graalvm-) ;;
                           *)
                               echo "::warning::the build named an unknown cache prefix; nothing of it is deleted"
@@ -287,10 +359,12 @@ jobs:
             PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
         # 15 more for the mirror's fetches, which may each wait out the pinned rule.
         timeout-minutes: 50
-        needs: [build]
+        needs: [build, arm64]
         # Or a dispatch on main with publish_only, where the build is skipped; every step here builds with -DskipTests.
         if: >-
-            !cancelled() && ((needs.build.result == 'success' && github.event_name == 'push'
+            !cancelled() && ((needs.build.result == 'success'
+                && (needs.arm64.result == 'success' || github.server_url != 'https://github.com')
+                && github.event_name == 'push'
                 && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
             || (github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main'))
 

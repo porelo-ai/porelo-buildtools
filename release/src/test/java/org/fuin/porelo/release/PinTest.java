@@ -548,6 +548,43 @@ class PinTest {
     }
 
     @Test
+    void aPinWithAManifestMovesTheDigestsOfBothProcessorsTogether() {
+        manifestPin();
+        final FakeWeb web =
+                new FakeWeb()
+                        .serve(
+                                MANIFEST.replace("{version}", "25.4.4.1.1"),
+                                """
+                {"platforms": {"linux-x64": {"checksum": "%s"}, "linux-arm64": {"checksum": "%s"}}}"""
+                                        .formatted(NEW, "e".repeat(64)));
+
+        assertThat(move("graalvm", "25.4.4.1.1", web)).as(report()).isEqualTo(0);
+
+        assertThat(read("pom.xml"))
+                .contains("<machines.graalvm.version>25.4.4.1.1</machines.graalvm.version>")
+                .contains("<machines.graalvm.sha256>" + NEW + "</machines.graalvm.sha256>")
+                .contains("<machines.arm64.sha256>" + "e".repeat(64) + "</machines.arm64.sha256>");
+    }
+
+    @Test
+    void aManifestWithoutOneProcessorMovesNeither() {
+        // Moved alone, one processor would get a release whose digest the other does not know.
+        manifestPin();
+        final Map<String, String> before = files();
+        final FakeWeb web =
+                new FakeWeb()
+                        .serve(
+                                MANIFEST.replace("{version}", "25.4.4.1.1"),
+                                """
+                {"platforms": {"linux-x64": {"checksum": "%s"}}}"""
+                                        .formatted(NEW));
+
+        assertThat(move("graalvm", "25.4.4.1.1", web)).as(report()).isEqualTo(Stop.REFUSED);
+        assertThat(files()).as("nothing is written").isEqualTo(before);
+        assertThat(stderr()).contains("publishes no linux-arm64 checksum");
+    }
+
+    @Test
     void aFurtherBuildWritingThePinsOwnPropertyIsRefused() {
         // The later write would win, and one build would name the other's archive.
         final Map<String, String> windows = new LinkedHashMap<>();
@@ -663,6 +700,23 @@ class PinTest {
         machines(windows);
     }
 
+    private static final String MANIFEST = "https://vendor.example/{version}/manifest.json";
+
+    // A pin whose two builds are read from one manifest, as an agent's CLI publishes them.
+    private void manifestPin() {
+        final Map<String, String> both = new LinkedHashMap<>();
+        both.put("porelo.release.pin.graalvm.digest", "manifest " + MANIFEST + " linux-x64");
+        both.put("machines.arm64.sha256", OLD);
+        both.put("porelo.release.pin.graalvm.also", "linux-arm64");
+        both.put(
+                "porelo.release.pin.graalvm.also.linux-arm64.digest",
+                "manifest " + MANIFEST + " linux-arm64");
+        both.put("porelo.release.pin.graalvm.also.linux-arm64.sha256", "machines.arm64.sha256");
+        // A manifest names no download, so the pin names no property for one.
+        both.put("porelo.release.pin.graalvm.url", null);
+        machines(both);
+    }
+
     private void machines(Map<String, String> more) {
         final Map<String, String> properties = new LinkedHashMap<>();
         properties.put("machines.graalvm.version", "25.0.2");
@@ -684,6 +738,7 @@ class PinTest {
         properties.put("porelo.release.pin.ubuntu-image.property", "machines.image.ubuntu.digest");
         properties.put("porelo.release.pin.ubuntu-image.upstream", "docker-hub " + UBUNTU_TAG);
         properties.putAll(more);
+        properties.values().removeIf(java.util.Objects::isNull);
         final StringBuilder declared = new StringBuilder();
         properties.forEach(
                 (name, value) ->

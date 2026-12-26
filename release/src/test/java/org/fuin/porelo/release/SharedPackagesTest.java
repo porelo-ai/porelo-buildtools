@@ -66,6 +66,25 @@ class SharedPackagesTest {
                 .doesNotContain(root.resolve(SCRIPT) + ":");
     }
 
+    // Prevents the check from going red in every repository before its own copy has followed.
+    @Test
+    void takesTheWorkflowOfTheStateBeforeAndRefusesItWithOneByteChanged() throws IOException {
+        list();
+        copies();
+        final Path before = Path.of("src/test/resources/shared-before/packages.txt");
+        Files.copy(
+                before, root.resolve(WORKFLOW), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+
+        assertThat(check()).as(text(err)).isEqualTo(0);
+        assertThat(text(out))
+                .contains("OLD   " + root.resolve(WORKFLOW))
+                .contains("still to be copied")
+                .contains("OK    " + root.resolve(SCRIPT));
+
+        Files.writeString(root.resolve(WORKFLOW), Files.readString(before) + "#");
+        assertThat(check()).as("one byte more").isEqualTo(Stop.REFUSED);
+    }
+
     @Test
     void refusesOneCopyWithoutTheOtherWhereNoListIsLeft() throws IOException {
         copies();

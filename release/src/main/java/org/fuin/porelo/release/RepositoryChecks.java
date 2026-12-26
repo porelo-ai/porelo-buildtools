@@ -258,7 +258,7 @@ final class RepositoryChecks {
             return Usage.print(
                     err,
                     "check-linkage [--declared-only] --declare LIBRARY=PREFIX:FLOOR..."
-                            + " [--ceiling PREFIX=VERSION]... [--march x86-64] BINARY...");
+                            + " [--ceiling PREFIX=VERSION]... [--march x86-64|armv8-a] BINARY...");
         }
         return new CheckLinkage(out, err, reader, cpuReader)
                 .check(binaries, declared, ceilings, declaredOnly, march);
