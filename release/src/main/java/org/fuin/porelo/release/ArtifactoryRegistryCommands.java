@@ -60,14 +60,9 @@ final class ArtifactoryRegistryCommands {
      */
     static Artifactory.@Nullable Http artifactoryOf(
             String command, Map<String, String> env, PrintStream err) {
-        final String url = env.getOrDefault("JF_URL", "");
+        final String url = platformOf(command, env, err);
         final String token = env.getOrDefault("JF_ACCESS_TOKEN", "");
-        if (!plainPlatform(url)) {
-            // The address is not repeated when it may carry a password.
-            err.println(
-                    command
-                            + ": JF_URL must be the platform's https address, without /artifactory;"
-                            + (url.contains("@") ? "" : " it is '" + url + "'"));
+        if (url == null) {
             return null;
         }
         if (token.isBlank()) {
@@ -80,6 +75,21 @@ final class ArtifactoryRegistryCommands {
             return null;
         }
         return (Artifactory.Http) Artifactory.overHttp(URI.create(url), token);
+    }
+
+    /** The job's {@code JF_URL}, or {@code null}, said, when it is not of its form. */
+    private static @Nullable String platformOf(
+            String command, Map<String, String> env, PrintStream err) {
+        final String url = env.getOrDefault("JF_URL", "");
+        if (!plainPlatform(url)) {
+            // The address is not repeated when it may carry a password.
+            err.println(
+                    command
+                            + ": JF_URL must be the platform's https address, without /artifactory;"
+                            + (url.contains("@") ? "" : " it is '" + url + "'"));
+            return null;
+        }
+        return url;
     }
 
     /** An https address with a host name, and no user, query or fragment, outside /artifactory. */
@@ -101,6 +111,19 @@ final class ArtifactoryRegistryCommands {
     static int artifactory(List<String> rest, Invocation call) {
         if (!ArtifactoryCommand.fits(rest)) {
             return Usage.print(call.err(), ArtifactoryCommand.USAGE);
+        }
+        if (rest.getFirst().equals(ArtifactoryCommand.UNRELEASED)) {
+            // Asked without the token, even where one is in reach: everybody may read the index.
+            final String url = platformOf("artifactory", call.env(), call.err());
+            if (url == null) {
+                return Stop.UNANSWERED;
+            }
+            return new ArtifactoryCommand(
+                            Artifactory.overHttp(URI.create(url), ""),
+                            call.out(),
+                            call.err(),
+                            Thread::sleep)
+                    .run(rest);
         }
         final Artifactory artifactory = artifactoryOf("artifactory", call.env(), call.err());
         if (artifactory == null) {

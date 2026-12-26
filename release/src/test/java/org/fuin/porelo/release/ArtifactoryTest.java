@@ -106,6 +106,23 @@ class ArtifactoryTest {
                         "GET /artifactory/api/storage/porelo-dist-rpm/snapshots Bearer " + TOKEN);
     }
 
+    // Prevents a public index from being asked with a header no reader has a token for.
+    @Test
+    void readsAnIndexOfOneArchitectureWithoutATokenWhenGivenNone() throws IOException {
+        answer(
+                "GET /artifactory/porelo-dist-deb/dists/releases/main/binary-arm64/Packages",
+                200,
+                "Filename: x\n");
+        final Artifactory open =
+                Artifactory.overHttp(
+                        URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "");
+
+        assertThat(open.debianPackages("porelo-dist-deb", "releases", "arm64"))
+                .contains("Filename: x\n");
+        assertThat(open.debianPackages("porelo-dist-deb", "snapshots", "arm64")).isEmpty();
+        assertThat(requests).hasSize(2).allSatisfy(asked -> assertThat(asked).endsWith(" null"));
+    }
+
     @Test
     void readsWhenAFileWasStoredAndAddressesItsTildeEncoded() throws IOException {
         answer(

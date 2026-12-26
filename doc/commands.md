@@ -424,14 +424,16 @@ Every push to `main` of a repository that ships a package adds a snapshot to Art
   and left unticked, it lists what would go and deletes nothing.
 - **What it reads:** `JF_URL`, the platform's address, and `JF_ACCESS_TOKEN` from its environment. The address must
   be `https`, and the token goes to it alone, as a header.
-- **Which files:** `.deb` files for `amd64` or `all` under `pool/main/p/<name>/` whose `deb.distribution` is exactly
+- **Which files:** `.deb` files for `amd64`, `arm64` or `all` under `pool/main/p/<name>/` whose `deb.distribution` is exactly
   `snapshots`, and `.rpm` files under `porelo-dist-rpm/snapshots/`; no other file there, such as a bill.
   - The Debian packages of both channels share the pool, so a file the `releases` index lists is refused whatever its
     property says.
-  - A run deletes nothing when it cannot read that index, when the index misses a release the pool holds, or when a
+  - Each architecture has an index of its own; amd64's lists the packages for `all`. arm64's may be missing as long as
+    the pool holds no arm64 release.
+  - A run deletes nothing when it cannot read an index, when an index misses a release the pool holds, or when a
     Debian file has no `deb.distribution`.
-- **Which go:** per repository and package name, the three newest versions as dpkg orders them stay however old, and so
-  do the three stored last, since an older naming such as `0.5.1-snapshot.92` sorts above `0.5.1~snapshot.93`. Of the
+- **Which go:** per repository and package name, the three newest versions as dpkg orders them stay however old, counted over all
+  architectures together, and so do the three stored last, since an older naming such as `0.5.1-snapshot.92` sorts above `0.5.1~snapshot.93`. Of the
   others, a version goes when every file of it was stored more than 2 days before the run.
 - **First a probe:** a file put and deleted under `prune-probe/` of each repository, outside the pool and every
   channel's folder. A token that cannot put or delete stops the run before anything is read, naming the probe left.

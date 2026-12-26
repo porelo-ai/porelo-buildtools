@@ -25,6 +25,19 @@ What `porelo-release artifactory` sends, refuses and answers.
 
 Fails unless Artifactory answers `OK` with the token.
 
+### `artifactory unreleased FILE...`
+
+The one rule for "released or not". It reads the name and the architecture of each `.deb` with `dpkg-deb` and looks for
+`Filename: pool/main/p/<name>/<file>` in the `releases` index of `porelo-dist-deb` for that architecture, in amd64's
+for a package marked `all`.
+
+- **No token:** everybody may read the index, so it needs `JF_URL` alone and sends no token, even where one is set.
+- **Released:** each package an index lists is named, and the answer is 1.
+- **No package:** a file `dpkg-deb` cannot read, and a package for an architecture other than `amd64`, `arm64` and
+  `all`, are refused before any call.
+- **No index:** arm64's index comes with the first arm64 release, so a 404 means that nothing of it is released.
+  amd64's index is always there and read in every call: a missing or an empty one is a fault, never "not released".
+
 ## The token
 
 - `JF_URL` is the platform's https address, without `/artifactory`.
@@ -45,5 +58,5 @@ Fails unless Artifactory answers `OK` with the token.
 | Code | When |
 |---|---|
 | 0 | done |
-| 1 | Artifactory refused, or a file is missing |
-| 2 | unanswered within the rule, stopped from outside, or `JF_URL` or `JF_ACCESS_TOKEN` is missing or not of its form |
+| 1 | Artifactory refused, a file is missing or no package, or a package is released already |
+| 2 | unanswered within the rule, a releases index that stays unread, stopped from outside, or `JF_URL` or `JF_ACCESS_TOKEN` is missing or not of its form |

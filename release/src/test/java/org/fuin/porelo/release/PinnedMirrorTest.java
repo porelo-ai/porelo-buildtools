@@ -88,7 +88,8 @@ class PinnedMirrorTest {
         }
 
         @Override
-        public Optional<String> debianPackages(String repository, String distribution) {
+        public Optional<String> debianPackages(
+                String repository, String distribution, String architecture) {
             throw new UnsupportedOperationException();
         }
 

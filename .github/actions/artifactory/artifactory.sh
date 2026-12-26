@@ -164,35 +164,6 @@ art_api() {
     art_curl -X "$1" "${JF_URL%/}/artifactory$2"
 }
 
-# art_path_read PATH FILE: a file of a repository everybody reads, once and bounded, without a token; a 4xx or a 5xx
-# fails, and the caller tries again.
-art_path_read() {
-    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 30 --max-time 60 \
-        -o "$2" "${JF_URL%/}/artifactory/$1"
-}
-
-# art_unreleased FILE PACKAGE...: refuses a .deb the releases index names already. An index that cannot be read is a
-# failure, never 'not released'. FILE is where the index is kept.
-art_unreleased() {
-    local index="$1" deb name
-    shift
-    [ $# -gt 0 ] || { echo "::error::no package to look for in the releases index"; return 1; }
-    art_address || return 1
-    rm -f "$index"
-    pinned_retry --attempt 120 "the releases index" \
-        art_path_read porelo-dist-deb/dists/releases/main/binary-amd64/Packages "$index" || return 1
-    # An answer without a file, or an empty one, is no index.
-    [ -s "$index" ] || { echo "::error::the releases index is empty"; return 1; }
-    for deb in "$@"; do
-        name=$(dpkg-deb -f "$deb" Package) || return 1
-        [ -n "$name" ] || { echo "::error::$deb names no package"; return 1; }
-        if grep -qxF "Filename: pool/main/p/$name/$(basename "$deb")" "$index"; then
-            echo "$(basename "$deb") is released already"
-            return 1
-        fi
-    done
-}
-
 # art_ask ANSWER ARGS...: asks by curl into the file ANSWER, tried again by the rule of pinned_retry while there is no
 # answer, a 5xx or a 429. Any other answer, a 404 too, is the caller's to judge: its code is in ANSWER.status. With
 # ART_TOKEN=1 the request carries the token. An argument that is an address must be an https one.

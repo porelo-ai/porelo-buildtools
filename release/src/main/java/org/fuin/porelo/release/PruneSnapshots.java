@@ -62,8 +62,6 @@ public final class PruneSnapshots {
      */
     private static final Pattern RPM_FILE = Pattern.compile("(.+)-([^-]+)-([^-]+)\\.([^.]+)\\.rpm");
 
-    private static final Pattern FILENAME = Pattern.compile("(?m)^Filename: (\\S+)$");
-
     /** Waits, so a test need not. */
     @FunctionalInterface
     interface Sleeper {
@@ -83,9 +81,17 @@ public final class PruneSnapshots {
      * @param path its path in the repository
      * @param name the package's name
      * @param version its version
+     * @param architecture the architecture whose index lists it; empty for an RPM, whose channel
+     *     has one index for all
      * @param created when Artifactory stored it
      */
-    record Packaged(String repository, String path, String name, String version, Instant created) {
+    record Packaged(
+            String repository,
+            String path,
+            String name,
+            String version,
+            String architecture,
+            Instant created) {
 
         /** The file's name, without its folder. */
         String file() {
@@ -293,16 +299,12 @@ public final class PruneSnapshots {
         // A release lies in the same folders as the snapshots: its index is a second guard beside
         // its property, and
         // a run that cannot read it deletes nothing.
-        final Set<String> released =
-                filenames(
-                        artifactory
-                                .debianPackages(DEB, RELEASES)
-                                .orElseThrow(
-                                        () ->
-                                                Stop.unanswered(
-                                                        DEB + " has no " + RELEASES + " index")));
+        final DebianReleases released =
+                new DebianReleases(
+                        architecture -> artifactory.debianPackages(DEB, RELEASES, architecture));
+        released.of("amd64");
         final List<Packaged> result = new ArrayList<>();
-        final List<String> releases = new ArrayList<>();
+        final Map<String, String> releases = new TreeMap<>();
         final List<Artifactory.Child> names =
                 artifactory
                         .children(DEB, POOL)
@@ -328,20 +330,20 @@ public final class PruneSnapshots {
                 if (channels.isEmpty()) {
                     throw Stop.unanswered(DEB + "/" + path + " has no deb.distribution");
                 }
-                if (!properties.getOrDefault("deb.architecture", List.of()).equals(List.of("amd64"))
-                        && !properties
-                                .getOrDefault("deb.architecture", List.of())
-                                .equals(List.of("all"))) {
-                    // Only the amd64 indexes are read, which list amd64 and all; a release of
-                    // another would go
-                    // unrecognised.
-                    out.println("refuse " + DEB + "/" + path + ": neither amd64 nor all");
+                final List<String> architectures =
+                        properties.getOrDefault("deb.architecture", List.of());
+                if (architectures.size() != 1
+                        || !DebianReleases.ARCHITECTURES.contains(architectures.getFirst())) {
+                    // No index that is read lists it, so its release would go unrecognised.
+                    out.println(
+                            "refuse " + DEB + "/" + path + ": none of amd64, arm64 and all alone");
                     continue;
                 }
+                final String architecture = DebianReleases.indexOf(architectures.getFirst());
                 if (channels.equals(List.of(RELEASES))) {
-                    releases.add("pool/main/p/" + name.name() + "/" + child.name());
+                    releases.put(path, architecture);
                 }
-                if (released.contains("pool/main/p/" + name.name() + "/" + child.name())) {
+                if (released.of(architecture).contains(path)) {
                     if (channels.contains(SNAPSHOTS)) {
                         out.println("refuse " + DEB + "/" + path + ": the releases index lists it");
                     }
@@ -358,19 +360,26 @@ public final class PruneSnapshots {
                 final String version = single(properties, "deb.version", path);
                 result.add(
                         new Packaged(
-                                DEB, path, packageName, version, artifactory.created(DEB, path)));
+                                DEB,
+                                path,
+                                packageName,
+                                version,
+                                architecture,
+                                artifactory.created(DEB, path)));
             }
         }
         // An index that does not list every release its pool holds cannot guard the others.
-        for (String release : releases) {
-            if (!released.contains(release)) {
+        for (Map.Entry<String, String> release : releases.entrySet()) {
+            if (!released.of(release.getValue()).contains(release.getKey())) {
                 throw Stop.unanswered(
                         "the "
                                 + RELEASES
-                                + " index does not list "
+                                + " index of "
+                                + release.getValue()
+                                + " does not list "
                                 + DEB
                                 + "/"
-                                + release
+                                + release.getKey()
                                 + ", a release");
             }
         }
@@ -406,6 +415,7 @@ public final class PruneSnapshots {
                             path,
                             file.group(1),
                             file.group(2) + "-" + file.group(3),
+                            "",
                             artifactory.created(RPM, path)));
         }
         return result;
@@ -419,15 +429,6 @@ public final class PruneSnapshots {
                     DEB + "/" + path + " has " + values + " as " + key + ", not one value");
         }
         return values.getFirst();
-    }
-
-    private static Set<String> filenames(String packages) {
-        final Set<String> result = new HashSet<>();
-        final Matcher matcher = FILENAME.matcher(packages);
-        while (matcher.find()) {
-            result.add(matcher.group(1));
-        }
-        return result;
     }
 
     private void say(Selection selection, int read) {
@@ -502,12 +503,20 @@ public final class PruneSnapshots {
             throws IOException {
         final Set<String> result = new LinkedHashSet<>();
         if (debian) {
-            final Optional<String> index = artifactory.debianPackages(repository, SNAPSHOTS);
-            final Set<String> names = index.map(PruneSnapshots::filenames).orElse(Set.of());
+            final Map<String, Optional<Set<String>>> indexes = new TreeMap<>();
             for (Packaged file : mine) {
-                // At least three versions of each name stay, so an index that is gone has not
-                // followed.
-                if (index.isEmpty() || names.contains(file.path())) {
+                if (!indexes.containsKey(file.architecture())) {
+                    indexes.put(
+                            file.architecture(),
+                            artifactory
+                                    .debianPackages(repository, SNAPSHOTS, file.architecture())
+                                    .map(DebianReleases::filenames));
+                }
+                final Optional<Set<String>> index = indexes.get(file.architecture());
+                // Newer versions of each name stay, so an index that is gone has not followed; one
+                // that
+                // lost its architecture's last package is named too, never passed over.
+                if (index.isEmpty() || index.get().contains(file.path())) {
                     result.add(repository + "/" + file.path());
                 }
             }

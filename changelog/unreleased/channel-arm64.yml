@@ -1,0 +1,2 @@
+title: "`prune-snapshots` prunes arm64 Debian packages by the same rule as amd64 ones, its three newest versions counted over both, and stops before any deletion when the pool holds an arm64 release its index does not list. `artifactory unreleased FILE...` is the one rule for whether a package of any architecture is released already, asked without a token; the shell function `art_unreleased` of the shared `artifactory.sh` is gone."
+type: added

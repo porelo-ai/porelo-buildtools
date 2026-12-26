@@ -8,26 +8,32 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.fuin.porelo.pinned.PinnedRetry;
 
 /**
  * The uploads and calls of a Publish job, the one helper every repository takes in place of a copy
- * of {@code artifactory.sh}: {@code put}, {@code api} and {@code ping}.
+ * of {@code artifactory.sh}: {@code put}, {@code api}, {@code ping} and {@code unreleased}.
  *
  * <p>The token comes from the job's environment into this process and goes only into the {@code
  * Authorization} header of calls to the platform: never on a command line, into a file or into a
- * log. What did not answer, or answered a 5xx, is asked again by {@link PinnedRetry}'s pauses and
- * deadline; an upload sends the same bytes each time, so asking again changes nothing twice.
- * Anything else fails at once.
+ * log; {@code unreleased} alone needs none. What did not answer, or answered a 5xx, is asked again
+ * by {@link PinnedRetry}'s pauses and deadline; an upload sends the same bytes each time, so asking
+ * again changes nothing twice. Anything else fails at once.
  */
 final class ArtifactoryCommand {
 
     static final String USAGE =
             "artifactory put FILE REPOSITORY/PATH[/] [KEY=VALUE[;KEY=VALUE...]]"
-                    + " | artifactory api GET|PUT|POST|DELETE|PATCH /PATH | artifactory ping";
+                    + " | artifactory api GET|PUT|POST|DELETE|PATCH /PATH | artifactory ping | artifactory unreleased FILE...";
+
+    /** The call that reads what everybody may, and so needs no token. */
+    static final String UNRELEASED = "unreleased";
 
     private static final Set<String> METHODS = Set.of("GET", "PUT", "POST", "DELETE", "PATCH");
 
@@ -85,15 +91,43 @@ final class ArtifactoryCommand {
 
     private final Pause pause;
 
+    /** The facts of a package file. */
+    @FunctionalInterface
+    interface Fields {
+
+        /**
+         * One field of a package's control file.
+         *
+         * @param deb the package
+         * @param field its name
+         * @return its value
+         * @throws IOException when the file is no package
+         */
+        String of(Path deb, String field) throws IOException;
+    }
+
+    private final Fields fields;
+
     ArtifactoryCommand(Artifactory artifactory, PrintStream out, PrintStream err, Pause pause) {
+        this(
+                artifactory,
+                out,
+                err,
+                pause,
+                (deb, field) -> Tools.run("dpkg-deb", "-f", deb.toString(), field));
+    }
+
+    ArtifactoryCommand(
+            Artifactory artifactory, PrintStream out, PrintStream err, Pause pause, Fields fields) {
         this.artifactory = artifactory;
         this.out = out;
         this.err = err;
         this.pause = pause;
+        this.fields = fields;
     }
 
     /**
-     * Whether the arguments are one of the three calls, before anything is asked.
+     * Whether the arguments are one of the calls, before anything is asked.
      *
      * @param args the arguments after {@code artifactory}
      * @return whether they fit {@link #USAGE}
@@ -111,6 +145,7 @@ final class ArtifactoryCommand {
             case "api" ->
                     args.size() == 3 && METHODS.contains(args.get(1)) && isApiPath(args.get(2));
             case "ping" -> args.size() == 1;
+            case UNRELEASED -> args.size() > 1;
             default -> false;
         };
     }
@@ -150,13 +185,17 @@ final class ArtifactoryCommand {
      * Runs one call.
      *
      * @param args arguments that {@link #fits}
-     * @return 0 when it was done; {@link Stop#REFUSED} when Artifactory refused it or a file is
-     *     missing; {@link Stop#UNANSWERED} when Artifactory did not answer within the rule
+     * @return 0 when it was done; {@link Stop#REFUSED} when Artifactory refused it, a file is
+     *     missing or a package is released already; {@link Stop#UNANSWERED} when Artifactory did
+     *     not answer within the rule, or an index stays unread
      */
     int run(List<String> args) {
         try {
             switch (args.getFirst()) {
                 case "put" -> put(args);
+                case UNRELEASED -> {
+                    return unreleased(args.subList(1, args.size()));
+                }
                 case "api" -> {
                     final byte[] body =
                             retried(
@@ -184,6 +223,9 @@ final class ArtifactoryCommand {
                 }
             }
             return 0;
+        } catch (Stop ex) {
+            err.println("::error::" + ex.getMessage());
+            return ex.code();
         } catch (Artifactory.Unanswered ex) {
             err.println("::error::" + ex.getMessage());
             return Stop.UNANSWERED;
@@ -192,6 +234,64 @@ final class ArtifactoryCommand {
             // Stopped from outside, not refused by Artifactory.
             return Thread.currentThread().isInterrupted() ? Stop.UNANSWERED : Stop.REFUSED;
         }
+    }
+
+    /** Whether none of the packages is in the releases index of its architecture. */
+    private int unreleased(List<String> files) throws Stop, IOException {
+        // By architecture, since two architectures' packages may bear one file name.
+        final Map<String, List<String>> listedBy = new LinkedHashMap<>();
+        for (String file : files) {
+            final Path deb = Path.of(file);
+            final String architecture = fields.of(deb, "Architecture").strip();
+            if (!DebianReleases.ARCHITECTURES.contains(architecture)) {
+                throw Stop.refused(
+                        file + " is for '" + architecture + "', none of amd64, arm64 and all");
+            }
+            final String name = fields.of(deb, "Package").strip();
+            if (!name.matches("[a-z0-9][a-z0-9+.-]+")) {
+                throw Stop.refused(file + " names no package: '" + name + "'");
+            }
+            listedBy.computeIfAbsent(DebianReleases.indexOf(architecture), key -> new ArrayList<>())
+                    .add(PruneSnapshots.POOL + "/" + name + "/" + deb.getFileName());
+        }
+        final DebianReleases releases =
+                new DebianReleases(
+                        architecture -> {
+                            try {
+                                return retried(
+                                        "the releases index",
+                                        () ->
+                                                artifactory.debianPackages(
+                                                        PruneSnapshots.DEB,
+                                                        PruneSnapshots.RELEASES,
+                                                        architecture));
+                            } catch (IOException ex) {
+                                throw Stop.unanswered(
+                                        "the releases index of "
+                                                + architecture
+                                                + " stays unread: "
+                                                + ex.getMessage(),
+                                        ex);
+                            }
+                        });
+        // Always amd64's too: it is always there, so a wrong address never reads as "no arm64 yet".
+        if (releases.of("amd64").isEmpty()) {
+            throw Stop.unanswered("the releases index of amd64 is empty");
+        }
+        int released = 0;
+        for (Map.Entry<String, List<String>> of : listedBy.entrySet()) {
+            for (String file : of.getValue()) {
+                if (releases.of(of.getKey()).contains(file)) {
+                    err.println("::error::" + file + " is released already for " + of.getKey());
+                    released++;
+                }
+            }
+        }
+        if (released > 0) {
+            return Stop.REFUSED;
+        }
+        out.println("  OK    not released yet: " + String.join(" ", files));
+        return 0;
     }
 
     private void put(List<String> args) throws IOException {

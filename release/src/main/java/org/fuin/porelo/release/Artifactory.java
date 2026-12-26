@@ -123,14 +123,17 @@ public interface Artifactory {
     void delete(String repository, String path) throws IOException;
 
     /**
-     * A Debian distribution's {@code Packages} index for {@code main}, {@code amd64}.
+     * A Debian distribution's {@code Packages} index for {@code main} and one architecture, which
+     * lists the packages for every architecture too.
      *
      * @param repository the repository's key
      * @param distribution its name, {@code snapshots} or {@code releases}
-     * @return the index's text, or empty when the distribution has none
+     * @param architecture {@code amd64} or {@code arm64}
+     * @return the index's text, or empty when the distribution has none for it
      * @throws IOException when it could not be read
      */
-    Optional<String> debianPackages(String repository, String distribution) throws IOException;
+    Optional<String> debianPackages(String repository, String distribution, String architecture)
+            throws IOException;
 
     /**
      * The primary metadata of an RPM folder.
@@ -149,7 +152,7 @@ public interface Artifactory {
      * JDK drops it on a redirect to another host, which is how Artifactory offloads a large file.
      *
      * @param base the platform's address, without {@code /artifactory}
-     * @param token the access token
+     * @param token the access token; empty for calls without one, which read what everybody may
      * @return the client
      */
     static Artifactory overHttp(URI base, String token) {
@@ -327,8 +330,8 @@ public interface Artifactory {
         }
 
         @Override
-        public Optional<String> debianPackages(String repository, String distribution)
-                throws IOException {
+        public Optional<String> debianPackages(
+                String repository, String distribution, String architecture) throws IOException {
             return send(
                             "GET",
                             URI.create(
@@ -337,7 +340,9 @@ public interface Artifactory {
                                             + repository
                                             + "/dists/"
                                             + encode(distribution)
-                                            + "/main/binary-amd64/Packages"),
+                                            + "/main/binary-"
+                                            + encode(architecture)
+                                            + "/Packages"),
                             null)
                     .map(body -> new String(body, StandardCharsets.UTF_8));
         }
@@ -420,7 +425,10 @@ public interface Artifactory {
         private Optional<byte[]> sent(String method, URI address, HttpRequest.Builder request)
                 throws IOException {
             // An upload of a few hundred megabytes takes longer than a call.
-            request.timeout(Duration.ofMinutes(10)).header("Authorization", "Bearer " + token);
+            request.timeout(Duration.ofMinutes(10));
+            if (!token.isEmpty()) {
+                request.header("Authorization", "Bearer " + token);
+            }
             final HttpResponse<byte[]> response;
             try {
                 response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());

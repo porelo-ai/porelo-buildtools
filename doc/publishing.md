@@ -39,3 +39,18 @@ You want to upload a file, call the REST interface, or check the token:
 - `artifactory api METHOD /PATH` calls the REST interface under `/artifactory`, a query included, and prints the
   answer.
 - `artifactory ping` fails unless Artifactory answers `OK` with the token.
+- `artifactory unreleased FILE...` fails when one of the `.deb` files is released already.
+
+## Refuse a version that is released already
+
+You want a release to stop before it replaces a package people have installed. Name the packages of every architecture
+in one call, in a step of its own before the token is in reach; it needs `JF_URL` alone, and `dpkg-deb`:
+
+```yaml
+- name: Not released already
+  env:
+      JF_URL: ${{ vars.JF_URL }}
+  run: |
+      java -cp "$(cat "$RUNNER_TEMP/tools-cp.txt")" org.fuin.porelo.release.Main \
+          artifactory unreleased target/porelo-x_1.0.0_amd64.deb target/porelo-x_1.0.0_arm64.deb
+```

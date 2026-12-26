@@ -50,6 +50,8 @@ class ArtifactoryCommandTest {
 
         String body = "";
 
+        final Map<String, String> indexes = new java.util.HashMap<>();
+
         private void fail() throws IOException {
             final IOException failure = failures.poll();
             if (failure != null) {
@@ -97,8 +99,11 @@ class ArtifactoryCommandTest {
         }
 
         @Override
-        public Optional<String> debianPackages(String repository, String distribution) {
-            throw new UnsupportedOperationException();
+        public Optional<String> debianPackages(
+                String repository, String distribution, String architecture) throws IOException {
+            asked.add("index " + repository + " " + distribution + " " + architecture);
+            fail();
+            return Optional.ofNullable(indexes.get(architecture));
         }
 
         @Override
@@ -449,6 +454,137 @@ class ArtifactoryCommandTest {
                 .contains("JF_URL must be the platform's https address")
                 .doesNotContain(TOKEN)
                 .doesNotContain("pw@");
+    }
+
+    /** A real package, as dpkg-deb builds it. */
+    private Path deb(String name, String version, String architecture) throws Exception {
+        final Path tree = Files.createDirectories(dir.resolve("tree-" + name + architecture));
+        final Path control = Files.createDirectories(tree.resolve("DEBIAN")).resolve("control");
+        Files.writeString(
+                control,
+                "Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: x\nDescription: x\n"
+                        .formatted(name, version, architecture));
+        final Path deb = dir.resolve(name + "_" + version + "_" + architecture + ".deb");
+        Tools.run("dpkg-deb", "--root-owner-group", "-b", tree.toString(), deb.toString());
+        return deb;
+    }
+
+    private static String listing(String... files) {
+        final StringBuilder index = new StringBuilder();
+        for (final String file : files) {
+            index.append("Package: x\nFilename: pool/main/p/").append(file).append("\n\n");
+        }
+        return index.toString();
+    }
+
+    // Prevents a release from replacing a package people have installed already.
+    @Test
+    void refusesEachPackageTheIndexOfItsArchitectureLists() throws Exception {
+        final String amd64 = deb("porelo-x", "1.0.0", "amd64").toString();
+        final String arm64 = deb("porelo-x", "1.0.0", "arm64").toString();
+        final String all = deb("porelo-y", "1.0.0", "all").toString();
+        artifactory.indexes.put("amd64", listing("porelo-x/porelo-x_0.9.0_amd64.deb"));
+        artifactory.indexes.put("arm64", listing("porelo-x/porelo-x_0.9.0_arm64.deb"));
+
+        assertThat(run("unreleased", amd64, arm64, all)).as(said()).isZero();
+
+        artifactory.indexes.put(
+                "amd64",
+                listing("porelo-x/porelo-x_1.0.0_amd64.deb", "porelo-y/porelo-y_1.0.0_all.deb"));
+        artifactory.indexes.put("arm64", listing("porelo-x/porelo-x_1.0.0_arm64.deb"));
+
+        assertThat(run("unreleased", amd64, arm64, all)).as(said()).isEqualTo(Stop.REFUSED);
+        assertThat(stderr())
+                .contains("porelo-x_1.0.0_amd64.deb is released already")
+                .contains("porelo-x_1.0.0_arm64.deb is released already")
+                .contains("porelo-y_1.0.0_all.deb is released already");
+        assertThat(run("unreleased", arm64)).as("arm64 alone").isEqualTo(Stop.REFUSED);
+    }
+
+    // Prevents one architecture's index from going unread because two packages bear one file name.
+    @Test
+    void asksEachArchitectureForPackagesOfOneFileName() throws Exception {
+        final Path amd64 = Files.createDirectory(dir.resolve("a")).resolve("porelo-x.deb");
+        final Path arm64 = Files.createDirectory(dir.resolve("b")).resolve("porelo-x.deb");
+        Files.move(deb("porelo-x", "1.0.0", "amd64"), amd64);
+        Files.move(deb("porelo-x", "1.0.0", "arm64"), arm64);
+        artifactory.indexes.put("amd64", listing("porelo-y/porelo-y.deb"));
+        artifactory.indexes.put("arm64", listing("porelo-x/porelo-x.deb"));
+
+        assertThat(run("unreleased", arm64.toString(), amd64.toString()))
+                .as(said())
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).contains("porelo-x.deb is released already for arm64");
+    }
+
+    // Prevents a release step from needing, or sending, the token to read what everybody may.
+    @Test
+    void asksWithoutATokenInTheEnvironment() throws Exception {
+        final String none = Files.writeString(dir.resolve("a.deb"), "no package").toString();
+        final PrintStream stream = new PrintStream(out, true, StandardCharsets.UTF_8);
+
+        final int code =
+                Main.run(
+                        new String[] {"artifactory", "unreleased", none},
+                        stream,
+                        stream,
+                        (address, headers) -> {
+                            throw new AssertionError("artifactory reads nothing over Web");
+                        },
+                        Map.of("JF_URL", "https://example.invalid"),
+                        (tree, manifest, lockfile, work) -> lockfile);
+
+        assertThat(code).as(stdout()).isEqualTo(Stop.REFUSED);
+        assertThat(stdout()).contains("dpkg-deb").doesNotContain("JF_ACCESS_TOKEN");
+    }
+
+    // Prevents the first arm64 release from being refused, and a lost index from reading as empty.
+    @Test
+    void onlyArm64sIndexMayBeMissing() throws Exception {
+        final String amd64 = deb("porelo-x", "1.0.0", "amd64").toString();
+        final String arm64 = deb("porelo-x", "1.0.0", "arm64").toString();
+        artifactory.indexes.put("amd64", listing("porelo-x/porelo-x_0.9.0_amd64.deb"));
+
+        assertThat(run("unreleased", amd64, arm64)).as(said()).isZero();
+
+        artifactory.indexes.put("amd64", "");
+        assertThat(run("unreleased", amd64)).as("an empty index").isEqualTo(Stop.UNANSWERED);
+        assertThat(stderr()).contains("index of amd64 is empty");
+
+        assertThat(run("unreleased", arm64)).as("for arm64 too").isEqualTo(Stop.UNANSWERED);
+
+        artifactory.indexes.remove("amd64");
+        assertThat(run("unreleased", amd64)).as("no index").isEqualTo(Stop.UNANSWERED);
+        assertThat(stderr()).contains("index of amd64 is missing");
+    }
+
+    @Test
+    void anIndexThatStaysUnreadIsNoAnswer() throws Exception {
+        final String arm64 = deb("porelo-x", "1.0.0", "arm64").toString();
+        for (int i = 0; i < 1000; i++) {
+            artifactory.failures.add(unanswered("500"));
+        }
+
+        assertThat(run("unreleased", arm64)).as(said()).isEqualTo(Stop.UNANSWERED);
+        assertThat(waited).as("asked again until the attempts ended").isNotEmpty();
+
+        artifactory.failures.clear();
+        artifactory.failures.add(new IOException("GET x: HTTP 403"));
+        artifactory.asked.clear();
+        assertThat(run("unreleased", arm64)).as("refused").isEqualTo(Stop.UNANSWERED);
+        assertThat(stderr()).contains("index of amd64 stays unread").contains("HTTP 403");
+    }
+
+    @Test
+    void refusesWhatIsNoPackageOrForAnotherArchitectureBeforeAnyCall() throws Exception {
+        final String riscv = deb("porelo-x", "1.0.0", "riscv64").toString();
+        final String none = Files.writeString(dir.resolve("a.deb"), "no package").toString();
+
+        assertThat(run("unreleased", riscv)).as(said()).isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).contains("is for 'riscv64'");
+        assertThat(run("unreleased", none)).as(said()).isEqualTo(Stop.REFUSED);
+        assertThat(artifactory.asked).isEmpty();
+        assertThat(ArtifactoryCommand.fits(List.of("unreleased"))).as("no file").isFalse();
     }
 
     private int run(String... args) {

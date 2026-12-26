@@ -323,20 +323,80 @@ class PruneSnapshotsTest {
             artifactory.deb(
                     "porelo", "0.5.0~snapshot." + build, "snapshots", OLD.plusSeconds(build));
         }
-        final String arm = PruneSnapshots.DEB + "/pool/main/p/porelo/porelo_0.4.0_arm64.deb";
-        // Only the amd64 index is read, so its release would never be recognised.
+        final String other = PruneSnapshots.DEB + "/pool/main/p/porelo/porelo_0.4.0_riscv64.deb";
+        // No index of it is read, so its release would never be recognised.
         artifactory.file(
-                arm,
+                other,
                 OLD,
                 Map.of(
                         "deb.distribution", List.of("snapshots"),
-                        "deb.architecture", List.of("arm64"),
+                        "deb.architecture", List.of("riscv64"),
                         "deb.name", List.of("porelo"),
                         "deb.version", List.of("0.4.0")));
 
         assertThat(prune(true)).as(stderr()).isEqualTo(0);
 
-        assertThat(artifactory.files()).as("the arm64 file stays").contains(arm);
+        assertThat(artifactory.files()).as("the riscv64 file stays").contains(other);
+    }
+
+    /** One arm64 package, in the index of its channel's releases when that is its channel. */
+    private String arm64(String version, String channel, Instant created, boolean indexed) {
+        final String path = "pool/main/p/porelo/porelo_" + version + "_arm64.deb";
+        artifactory.file(
+                PruneSnapshots.DEB + "/" + path,
+                created,
+                Map.of(
+                        "deb.distribution", List.of(channel),
+                        "deb.architecture", List.of("arm64"),
+                        "deb.name", List.of("porelo"),
+                        "deb.version", List.of(version)));
+        if (indexed) {
+            artifactory.releasesIndex.add(path);
+        }
+        return PruneSnapshots.DEB + "/" + path;
+    }
+
+    // Prevents arm64 snapshots from piling up, and a version of one architecture from pushing out
+    // the other's.
+    @Test
+    void prunesArm64ByTheSameRuleCountingVersionsOverBothArchitectures() {
+        for (final int build : new int[] {1, 2, 5, 6}) {
+            artifactory.deb(
+                    "porelo", "0.5.0~snapshot." + build, "snapshots", OLD.plusSeconds(build));
+        }
+        for (final int build : new int[] {1, 3, 4, 6}) {
+            arm64("0.5.0~snapshot." + build, "snapshots", OLD.plusSeconds(build), false);
+        }
+        final String release = arm64("0.4.0", "releases", OLD, true);
+        // Marked a snapshot, but arm64's releases index lists it: the index wins.
+        final String marked = arm64("0.3.9", "snapshots", OLD, true);
+
+        assertThat(prune(true)).as(stderr()).isEqualTo(0);
+
+        assertThat(artifactory.files())
+                .as("the versions 4, 5 and 6, whichever architecture has them, and the releases")
+                .containsExactlyInAnyOrder(
+                        release,
+                        marked,
+                        deb("porelo", "0.5.0~snapshot.5"),
+                        deb("porelo", "0.5.0~snapshot.6"),
+                        deb("porelo", "0.5.0~snapshot.4").replace("_amd64", "_arm64"),
+                        deb("porelo", "0.5.0~snapshot.6").replace("_amd64", "_arm64"));
+    }
+
+    // Prevents a released arm64 package from being taken for a snapshot while its index is gone.
+    @Test
+    void anArm64ReleaseWithoutAnArm64IndexStopsTheRunBeforeAnyDeletion() {
+        for (int build = 1; build <= 4; build++) {
+            arm64("0.5.0~snapshot." + build, "snapshots", OLD.plusSeconds(build), false);
+        }
+        arm64("0.4.0", "releases", OLD, false);
+        final List<String> before = artifactory.files();
+
+        assertThat(prune(true)).as(stdout()).isEqualTo(Stop.UNANSWERED);
+
+        assertThat(artifactory.files()).as("nothing is deleted").isEqualTo(before);
+        assertThat(stderr()).contains("index of arm64").contains("porelo_0.4.0_arm64.deb");
     }
 
     @Test
@@ -639,12 +699,18 @@ class PruneSnapshotsTest {
             }
         }
 
+        /** An index lists its own architecture's packages and those for every one. */
+        private static boolean listedFor(String file, String architecture) {
+            return file.endsWith("_" + architecture + ".deb") || file.endsWith("_all.deb");
+        }
+
         private Set<String> listing() {
             return indexesStale && !staleListing.isEmpty() ? staleListing : stored.keySet();
         }
 
         @Override
-        public Optional<String> debianPackages(String repository, String distribution) {
+        public Optional<String> debianPackages(
+                String repository, String distribution, String architecture) {
             final StringBuilder index = new StringBuilder();
             if (!distribution.equals("releases") && indexesGoneAfterDelete && deletedAny) {
                 return Optional.empty();
@@ -656,12 +722,21 @@ class PruneSnapshotsTest {
                 if (releasesIndexEmpty) {
                     return Optional.of("");
                 }
-                releasesIndex.forEach(
-                        file -> index.append("Package: x\nFilename: ").append(file).append("\n\n"));
+                if (architecture.equals("arm64")
+                        && releasesIndex.stream().noneMatch(file -> file.endsWith("_arm64.deb"))) {
+                    return Optional.empty();
+                }
+                releasesIndex.stream()
+                        .filter(file -> listedFor(file, architecture))
+                        .forEach(
+                                file ->
+                                        index.append("Package: x\nFilename: ")
+                                                .append(file)
+                                                .append("\n\n"));
                 return Optional.of(index.toString());
             }
             for (String key : listing()) {
-                if (key.startsWith(repository + "/pool/")) {
+                if (key.startsWith(repository + "/pool/") && listedFor(key, architecture)) {
                     index.append("Package: x\nFilename: ")
                             .append(key.substring(repository.length() + 1))
                             .append("\n\n");

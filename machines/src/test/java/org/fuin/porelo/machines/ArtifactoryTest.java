@@ -196,24 +196,17 @@ class ArtifactoryTest {
                 run(
                         """
                         . "$SCRIPT"
-                        dpkg-deb() { echo porelo-example; }
                         art_login || echo refused-login
                         art_put package.deb porelo-dist-deb/pool/ || echo refused-put
                         art_api GET /api/storage/x || echo refused-api
                         artifactory_put package.deb porelo-dist-deb/pool/ || echo refused-adapters-put
-                        art_unreleased index package.deb || echo refused-unreleased
                         """,
                         Map.of("JF_ACCESS_TOKEN", TOKEN, "JF_URL", "http://artifactory.invalid"));
 
         assertThat(run.output())
                 .as("what the step says")
                 .contains("JF_URL is not an https address")
-                .contains(
-                        "refused-login",
-                        "refused-put",
-                        "refused-api",
-                        "refused-adapters-put",
-                        "refused-unreleased");
+                .contains("refused-login", "refused-put", "refused-api", "refused-adapters-put");
         assertThat(dir.resolve("calls")).as("curl calls to a clear address").doesNotExist();
     }
 
@@ -227,12 +220,10 @@ class ArtifactoryTest {
                 run(
                         """
                         . "$SCRIPT"
-                        dpkg-deb() { echo porelo-example; }
                         art_put package.deb porelo-dist-deb/pool/
                         art_api GET /api/storage/x
                         art_read "$JF_URL/artifactory/x" "$HOME/read"
                         art_asked "$HOME/asked" "$JF_URL/artifactory/x"
-                        art_unreleased "$HOME/index" package.deb || true
                         art_ask "$HOME/answer" "$JF_URL/artifactory/x"
                         artifactory_put package.deb porelo-dist-deb/pool/
                         index_read "$JF_URL/artifactory/x" "$HOME/index2"
@@ -241,7 +232,7 @@ class ArtifactoryTest {
 
         assertThat(run.exit()).as("exit:%n%s", run.output()).isZero();
         final List<String> calls = lines("argv");
-        assertThat(calls).as("one call per function").hasSize(8);
+        assertThat(calls).as("one call per function").hasSize(7);
         assertThat(calls)
                 .as("curl's arguments")
                 .allSatisfy(
@@ -257,7 +248,7 @@ class ArtifactoryTest {
                         });
         assertThat(calls.stream().filter(c -> c.contains("--proto-redir =https")).count())
                 .as("calls with a redirect rule")
-                .isEqualTo(8);
+                .isEqualTo(7);
     }
 
     // Prevents an upload that Artifactory cannot check against the bytes.
@@ -384,81 +375,6 @@ class ArtifactoryTest {
                         URL + "/artifactory/r/");
         assertThat(cli.exit()).as("the command line's put:%n%s", cli.output()).isNotZero();
         assertThat(cli.output()).contains("not a 2xx");
-    }
-
-    // Prevents a release from replacing a package the index names, and an unreadable index from
-    // reading as empty.
-    @Test
-    void aPackageTheIndexNamesIsRefused() throws Exception {
-        Files.writeString(dir.resolve("serve"), INDEX);
-
-        final Result run =
-                run(
-                        """
-                        . "$SCRIPT"
-                        dpkg-deb() { echo porelo-example; }
-                        art_unreleased index target/b.deb target/a.deb
-                        echo reached
-                        """,
-                        Map.of());
-
-        assertThat(run.exit()).as("exit for a released package:%n%s", run.output()).isNotZero();
-        assertThat(run.output()).contains("a.deb is released already").doesNotContain("reached");
-        assertThat(read("argv"))
-                .as("where the index is read")
-                .contains("/artifactory/porelo-dist-deb/dists/releases/main/binary-amd64/Packages");
-        assertThat(lines("auth"))
-                .as("a public index is read without the token")
-                .containsOnly("none");
-    }
-
-    @Test
-    void aPackageTheIndexDoesNotNamePasses() throws Exception {
-        Files.writeString(dir.resolve("serve"), INDEX);
-        Files.writeString(dir.resolve("fail"), "1\n");
-
-        final Result run =
-                run(
-                        """
-                        . "$SCRIPT"
-                        dpkg-deb() { echo porelo-example; }
-                        art_unreleased index target/b.deb
-                        """,
-                        Map.of());
-
-        assertThat(run.exit()).as("exit for a new package:%n%s", run.output()).isZero();
-        assertThat(lines("calls")).as("the first read failed and was tried again").hasSize(2);
-    }
-
-    @Test
-    void anIndexThatCannotBeReadOrIsEmptyRefusesTheRelease() throws Exception {
-        final String step =
-                """
-                . "$SCRIPT"
-                dpkg-deb() { echo porelo-example; }
-                art_unreleased index target/b.deb
-                echo reached
-                """;
-        final Result empty = run(step, Map.of());
-
-        assertThat(empty.exit())
-                .as("exit for an answer without an index:%n%s", empty.output())
-                .isNotZero();
-        assertThat(empty.output())
-                .contains("the releases index is empty")
-                .doesNotContain("reached");
-
-        Files.writeString(dir.resolve("fail"), "1000\n");
-        Files.delete(dir.resolve("calls"));
-        final Result unreadable = run(step, Map.of());
-
-        assertThat(unreadable.exit())
-                .as("exit without an index:%n%s", unreadable.output())
-                .isNotZero();
-        assertThat(unreadable.output())
-                .contains("the releases index failed")
-                .doesNotContain("reached");
-        assertThat(lines("calls")).as("every attempt made").hasSize(8);
     }
 
     // Prevents an index that does not exist from reading as an outage, or an outage as an empty
