@@ -526,6 +526,29 @@ class PinTest {
     }
 
     @Test
+    void aFurtherBuildThatIsDescribedButNotListedIsRefusedByName() {
+        // Passed over, it would stay at the old release while the update reports a whole move.
+        for (final String listed : new String[] {null, "linux-arm64"}) {
+            final Map<String, String> windows = new LinkedHashMap<>();
+            windows.put("machines.graalvm.windows.sha256", OLD);
+            if (listed != null) {
+                windows.put("porelo.release.pin.graalvm.also", listed);
+            }
+            windows.put(
+                    "porelo.release.pin.graalvm.also.windows.sha256",
+                    "machines.graalvm.windows.sha256");
+            machines(windows);
+            final Map<String, String> before = files();
+
+            assertThat(move("graalvm", "25.4.4.1.1", FakeWeb.untouchable()))
+                    .as("also lists %s: %s", listed, report())
+                    .isEqualTo(Stop.REFUSED);
+            assertThat(files()).as("nothing is written").isEqualTo(before);
+            assertThat(stderr()).contains("graalvm.also does not list windows");
+        }
+    }
+
+    @Test
     void aFurtherBuildWhoseAddressIsNotWrittenIsRefused() {
         // Its address names the release, so an unwritten one would keep naming the old one.
         final Map<String, String> windows = new LinkedHashMap<>();

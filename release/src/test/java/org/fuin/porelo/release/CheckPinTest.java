@@ -98,6 +98,81 @@ class CheckPinTest {
     }
 
     @Test
+    void aFurtherBuildIsCheckedWithThePinItBelongsTo() throws java.io.IOException {
+        final AgentRepository codex = codexWithFurtherBuild();
+
+        assertThat(check(codex, codexSums(DIGEST, "e".repeat(64)), "codex"))
+                .as(report())
+                .isEqualTo(0);
+        assertThat(stdout())
+                .contains("codex's build helper: the digest is the published one")
+                .contains("helper-x86_64.tar.gz");
+    }
+
+    @Test
+    void aFurtherBuildWhoseDigestIsNotThePublishedOneIsRefusedByName() throws java.io.IOException {
+        // Left unchecked, the image would install a second program nobody published.
+        final AgentRepository codex = codexWithFurtherBuild();
+
+        assertThat(check(codex, codexSums(DIGEST, "f".repeat(64)), "codex"))
+                .as(report())
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stdout())
+                .contains(
+                        "FAIL  the pin codex's build helper: the digest is not the one published");
+    }
+
+    @Test
+    void aFurtherBuildWithoutTheDeclaredLicenseIsRefusedByName() throws java.io.IOException {
+        // The bill of materials would name a license nobody read for it.
+        final AgentRepository codex = codexWithFurtherBuild();
+        java.nio.file.Files.writeString(
+                codex.pom(),
+                java.nio.file.Files.readString(codex.pom())
+                        .replaceFirst(
+                                "</properties>",
+                                "<porelo.release.license>npm https://registry.example/codex"
+                                        + "</porelo.release.license></properties>"));
+        final FakeWeb web =
+                codexSums(DIGEST, "e".repeat(64))
+                        .serve(
+                                "https://registry.example/codex",
+                                "{\"versions\":{\"1.2.3\":{\"license\":\"MIT\"}}}");
+
+        assertThat(check(codex, web, "codex")).as(report()).isEqualTo(Stop.REFUSED);
+        assertThat(stdout())
+                .contains("FAIL  the pin codex's build helper: the definition records no license");
+    }
+
+    @Test
+    void aFurtherBuildNoArtifactCarriesIsRefusedByName() throws java.io.IOException {
+        final AgentRepository codex = codexWithFurtherBuild();
+        codex.filteredTwo("1.2.3", DIGEST, "0".repeat(64));
+
+        assertThat(check(codex, FakeWeb.untouchable(), "codex"))
+                .as(report())
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stdout())
+                .contains("pins 0 artifacts with the pin codex's build helper's digest");
+    }
+
+    @Test
+    void aFurtherBuildDownloadedFromAnotherReleaseIsRefusedByName() throws java.io.IOException {
+        // Its address stands in a property of its own, so it can name a release the pin has left.
+        final AgentRepository codex = codexWithFurtherBuild();
+        final Path definition = codex.filteredTwo("1.2.3", DIGEST, "e".repeat(64));
+        final String text = java.nio.file.Files.readString(definition);
+        final String old = text.replaceFirst("v1\\.2\\.3/helper-", "v1.2.2/helper-");
+        assertThat(old).as("the helper's address was changed").isNotEqualTo(text);
+        java.nio.file.Files.writeString(definition, old);
+
+        assertThat(check(codex, codexSums(DIGEST, "e".repeat(64)), "codex"))
+                .as(report())
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stdout()).contains("codex's build helper: the download URL does not name 1.2.3");
+    }
+
+    @Test
     void severalArtifactsWithoutAPinAreRefusedNamingThePins() {
         final AgentRepository codex = codex(DIGEST, "e".repeat(64));
 
@@ -181,6 +256,38 @@ class CheckPinTest {
                 .as(report())
                 .isNotEqualTo(0);
         assertThat(stdout() + stderr()).contains("--definition");
+    }
+
+    private AgentRepository codexWithFurtherBuild() throws java.io.IOException {
+        final AgentRepository codex = codex(DIGEST, "e".repeat(64));
+        final String prefix = "porelo.release.pin.codex.also";
+        final String pom = java.nio.file.Files.readString(codex.pom());
+        final String digest =
+                pom.replaceFirst(
+                        "(?s).*<porelo\\.release\\.pin\\.helper\\.digest>([^<]*)<.*", "$1");
+        java.nio.file.Files.writeString(
+                codex.pom(),
+                pom.replaceFirst(
+                        "</properties>",
+                        java.util.regex.Matcher.quoteReplacement(
+                                "<"
+                                        + prefix
+                                        + ">helper</"
+                                        + prefix
+                                        + ">"
+                                        + "<"
+                                        + prefix
+                                        + ".helper.digest>"
+                                        + digest
+                                        + "</"
+                                        + prefix
+                                        + ".helper.digest>"
+                                        + "<"
+                                        + prefix
+                                        + ".helper.sha256>agent.helper.sha256</"
+                                        + prefix
+                                        + ".helper.sha256></properties>")));
+        return codex;
     }
 
     private AgentRepository codex(String cliDigest, String helperDigest) {

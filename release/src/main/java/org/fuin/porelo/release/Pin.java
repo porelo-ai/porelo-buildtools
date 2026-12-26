@@ -241,6 +241,8 @@ public record Pin(
     private static List<Also> also(
             Pom pom, String prefix, PinDigest digests, Release.Upstream upstream) throws Stop {
         final String keys = pom.optional(prefix + "also");
+        final List<String> listed = keys == null ? List.of() : List.of(keys.strip().split("\\s+"));
+        unlisted(pom, prefix + "also", listed);
         if (keys == null) {
             return List.of();
         }
@@ -252,7 +254,7 @@ public record Pin(
                             + "also names further builds, but the pin reads no digest of its own");
         }
         final List<Also> builds = new ArrayList<>();
-        for (final String key : keys.strip().split("\\s+")) {
+        for (final String key : listed) {
             if (!NAME.matcher(key).matches()) {
                 throw Stop.refused(
                         pom.file()
@@ -293,6 +295,27 @@ public record Pin(
             builds.add(new Also(key, source, sha256, url));
         }
         return builds;
+    }
+
+    // A build described but not listed would stay at the old release while its siblings move.
+    private static void unlisted(Pom pom, String also, List<String> listed) throws Stop {
+        for (final Object each : pom.properties().keySet()) {
+            final String property = String.valueOf(each);
+            if (!property.startsWith(also + ".")) {
+                continue;
+            }
+            final String key = property.substring(also.length() + 1).split("\\.", 2)[0];
+            if (!listed.contains(key)) {
+                throw Stop.refused(
+                        pom.file()
+                                + " declares "
+                                + property
+                                + ", but "
+                                + also
+                                + " does not list "
+                                + key);
+            }
+        }
     }
 
     // Two builds writing one property would leave one of them naming the old release.

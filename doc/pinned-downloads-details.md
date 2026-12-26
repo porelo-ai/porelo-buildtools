@@ -70,6 +70,10 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
 each one's digest is read and which properties it is written to. The pin's update reads every build of the release
 before it writes anything, so a release that lacks one moves none.
 
+- `check-pin --pin <name>` checks each further build like the first: one artifact of the definition carries its digest,
+  the address names the version, and the digest and the license are the published ones. A finding names the build.
+- An `also.<build>.*` property whose build `also` does not list is refused by every command that reads the pin.
+
 A vendor that publishes one JSON manifest per release is read by `manifest <url> <platform>`, with `{version}` in the
 address: the digest is `platforms.<platform>.checksum`. A pin with one such line for `linux-x64` and one for
 `linux-arm64` under `also` moves both together.

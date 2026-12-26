@@ -1,0 +1,2 @@
+title: "`check-pin --pin` checks each further build a pin lists under `also` like its first - its address, published digest and license - and names the one that is wrong; a command that reads a named pin refuses an `also.<build>.*` property whose build `also` does not list, instead of passing over it."
+type: fixed

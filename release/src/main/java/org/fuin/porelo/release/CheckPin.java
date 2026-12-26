@@ -5,10 +5,12 @@ import java.io.PrintStream;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import org.fuin.porelo.release.Pin.PinDigest;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -60,8 +62,9 @@ public final class CheckPin {
     }
 
     /**
-     * Checks one artifact of several: the one whose digest the named pin's {@code sha256} property
-     * holds, against that pin's version and its own published digest.
+     * Checks the artifacts of one pin among several: the one whose digest the named pin's {@code
+     * sha256} property holds and one for each further build under {@code also}, against that pin's
+     * version and each one's own published digest.
      *
      * @param pomFile the module's pom
      * @param definition the filtered definition, or null for where the build puts it
@@ -111,14 +114,15 @@ public final class CheckPin {
             return report.summary();
         }
         final String version = agent.version();
-        final Selected selected;
+        final List<Selected> builds;
         try {
-            selected = select(release, pom, agent, filtered, pinName);
+            builds = select(release, pom, agent, filtered, pinName);
         } catch (Stop stop) {
             report.bad(Objects.requireNonNullElse(stop.getMessage(), stop.toString()));
             return report.summary();
         }
-        if (version == null || selected.artifact().sha256() == null) {
+        final Selected first = builds.getFirst();
+        if (version == null || first.artifact().sha256() == null) {
             report.bad(
                     filtered
                             + " has no complete pinned artifact - version="
@@ -127,34 +131,54 @@ public final class CheckPin {
                             + agent.artifacts().size());
             return report.summary();
         }
-        final Pinned.Artifact artifact = selected.artifact();
         out.println("== the pin, as " + filtered + " carries it ==");
-
-        if (version.contains("${") || artifact.url().contains("${")) {
-            report.bad(
-                    "resource filtering did not run - the definition still reads '"
-                            + version
-                            + "'");
-            return report.summary();
+        for (final Selected build : builds) {
+            if (version.contains("${") || build.artifact().url().contains("${")) {
+                report.bad(
+                        build.name()
+                                + "resource filtering did not run - the definition still reads '"
+                                + version
+                                + "'");
+                return report.summary();
+            }
         }
         report.ok("the definition installs " + label + " " + version);
-
-        final String pinned = pom.optional(selected.property());
+        final String pinned = pom.optional(first.property());
         if (pinned == null) {
-            report.bad("pom.xml declares no " + selected.property());
+            report.bad("pom.xml declares no " + first.property());
         } else if (!pinned.equals(version)) {
             report.bad("pom.xml pins " + pinned + ", the definition installs " + version);
         } else {
             report.ok("pom.xml pins the same version");
         }
+        for (final Selected build : builds) {
+            if (!answered(report, build, version, offline, licenses)) {
+                return Stop.UNANSWERED;
+            }
+        }
+        return report.summary();
+    }
 
+    // Checks one build's address, digest and license; false when one of them could not be read.
+    private boolean answered(
+            Report report,
+            Selected selected,
+            String version,
+            boolean offline,
+            Release.@Nullable LicenseSource licenses) {
+        final Pinned.Artifact artifact = selected.artifact();
         // A tag may carry a leading 'v', or the prefix the pin's tagged releases name ('rust-v'),
         // so '/18.1.13/' is not in the address and '/v18.1.13/' is.
         if (selected.tagPrefixes().stream()
                 .anyMatch(prefix -> artifact.url().contains("/" + prefix + version + "/"))) {
-            report.ok("the download URL names it: " + artifact.url());
+            report.ok(selected.name() + "the download URL names it: " + artifact.url());
         } else {
-            report.bad("the download URL does not name " + version + ": " + artifact.url());
+            report.bad(
+                    selected.name()
+                            + "the download URL does not name "
+                            + version
+                            + ": "
+                            + artifact.url());
         }
 
         if (offline) {
@@ -167,24 +191,31 @@ public final class CheckPin {
                 if (stop.code() == Stop.UNANSWERED) {
                     out.println("  UNKNOWN  " + stop.getMessage());
                     err.println("Could not check the digest. This is not the same as 'it agrees'.");
-                    return Stop.UNANSWERED;
+                    return false;
                 }
                 report.bad(
-                        java.util.Objects.requireNonNullElse(stop.getMessage(), stop.toString()));
-                return report.summary();
+                        selected.name()
+                                + java.util.Objects.requireNonNullElse(
+                                        stop.getMessage(), stop.toString()));
+                return true;
             }
             if (published.isEmpty()) {
                 out.println("  SKIP  the digest - this agent pins none that is published");
             } else if (!published.get().equals(artifact.sha256())) {
                 report.bad(
-                        "the digest is not the one published for "
+                        selected.name()
+                                + "the digest is not the one published for "
                                 + version
                                 + "\n          definition "
                                 + artifact.sha256()
                                 + "\n          published  "
                                 + published.get());
             } else {
-                report.ok("the digest is the published one (" + selected.source() + ")");
+                report.ok(
+                        selected.name()
+                                + "the digest is the published one ("
+                                + selected.source()
+                                + ")");
             }
         }
         if (licenses != null && !offline) {
@@ -196,22 +227,26 @@ public final class CheckPin {
                     out.println("  UNKNOWN  " + stop.getMessage());
                     err.println(
                             "Could not check the license. This is not the same as 'it agrees'.");
-                    return Stop.UNANSWERED;
+                    return false;
                 }
                 report.bad(
-                        java.util.Objects.requireNonNullElse(stop.getMessage(), stop.toString()));
-                return report.summary();
+                        selected.name()
+                                + java.util.Objects.requireNonNullElse(
+                                        stop.getMessage(), stop.toString()));
+                return true;
             }
             if (artifact.license() == null) {
                 report.bad(
-                        "the definition records no license; "
+                        selected.name()
+                                + "the definition records no license; "
                                 + version
                                 + " declares '"
                                 + declared
                                 + "'");
             } else if (!artifact.license().equals(declared)) {
                 report.bad(
-                        "the definition records '"
+                        selected.name()
+                                + "the definition records '"
                                 + artifact.license()
                                 + "', "
                                 + version
@@ -220,14 +255,15 @@ public final class CheckPin {
                                 + "'");
             } else {
                 report.ok(
-                        "the license is the declared one: "
+                        selected.name()
+                                + "the license is the declared one: "
                                 + declared
                                 + " ("
                                 + licenses.describe()
                                 + ")");
             }
         }
-        return report.summary();
+        return true;
     }
 
     /** Where the published digest of the selected artifact is read. */
@@ -240,6 +276,7 @@ public final class CheckPin {
     /**
      * The artifact checked, the pom property holding its version, and where its digest is read.
      *
+     * @param name what each finding opens with: nothing for the pin's first build, else its name
      * @param artifact the artifact
      * @param property the version's property
      * @param published where the published digest is read
@@ -247,6 +284,7 @@ public final class CheckPin {
      * @param tagPrefixes what a release's tag may carry before its version in the address
      */
     private record Selected(
+            String name,
             Pinned.Artifact artifact,
             String property,
             Published published,
@@ -267,7 +305,7 @@ public final class CheckPin {
         return Release.filtered(pom, pom.root().resolve(declared));
     }
 
-    private static Selected select(
+    private static List<Selected> select(
             @Nullable Release release,
             Pom pom,
             Pinned agent,
@@ -289,39 +327,65 @@ public final class CheckPin {
             if (agent.artifacts().isEmpty()) {
                 throw Stop.refused(filtered + " pins no artifact");
             }
-            return new Selected(
-                    agent.artifacts().getFirst(),
-                    Pom.PIN,
-                    (web, version, env) -> release.digests().digest(web, version),
-                    release.digests().describe(),
-                    List.of("", "v"));
+            return List.of(
+                    new Selected(
+                            "",
+                            agent.artifacts().getFirst(),
+                            Pom.PIN,
+                            (web, version, env) -> release.digests().digest(web, version),
+                            release.digests().describe(),
+                            List.of("", "v")));
         }
         final Pin pin = Pin.of(pom, pinName);
         pin.atFloor(pin.pinned());
-        final String digest = pin.heldDigest();
+        final List<String> prefixes =
+                pin.upstream() instanceof Release.Upstream.GithubReleases releases
+                        ? List.of("", "v", releases.prefix())
+                        : List.of("", "v");
+        final List<Selected> builds = new ArrayList<>();
+        final String called = "the pin " + pinName;
+        builds.add(
+                new Selected(
+                        "",
+                        carrying(agent, filtered, called, pin.heldDigest()),
+                        pin.property(),
+                        published(pin.digests()),
+                        called + "'s published digest",
+                        prefixes));
+        for (final Pin.Also also : pin.also()) {
+            final String build = called + "'s build " + also.key();
+            builds.add(
+                    new Selected(
+                            build + ": ",
+                            carrying(agent, filtered, build, pom.required(also.sha256())),
+                            pin.property(),
+                            published(also.digests()),
+                            build + "'s published digest",
+                            prefixes));
+        }
+        return builds;
+    }
+
+    private static Published published(PinDigest digests) {
+        return (web, version, env) ->
+                new PinResolver(web, env).artifact(digests, version).map(Pin.Artifact::sha256);
+    }
+
+    private static Pinned.Artifact carrying(
+            Pinned agent, Path filtered, String build, String digest) throws Stop {
         final List<Pinned.Artifact> named = agent.withDigest(digest);
         if (named.size() != 1) {
             throw Stop.refused(
                     filtered
                             + " pins "
                             + named.size()
-                            + " artifacts with the pin "
-                            + pinName
+                            + " artifacts with "
+                            + build
                             + "'s digest "
                             + digest
                             + "; exactly one must carry it");
         }
-        return new Selected(
-                named.getFirst(),
-                pin.property(),
-                (web, version, env) ->
-                        new PinResolver(web, env)
-                                .artifact(pin.digests(), version)
-                                .map(Pin.Artifact::sha256),
-                "the pin " + pinName + "'s published digest",
-                pin.upstream() instanceof Release.Upstream.GithubReleases releases
-                        ? List.of("", "v", releases.prefix())
-                        : List.of("", "v"));
+        return named.getFirst();
     }
 
     // The pins the pom declares, by name, for a refusal to offer.
