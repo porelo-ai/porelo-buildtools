@@ -16,6 +16,11 @@ refuse() {
 }
 
 check() {
+    # find's -printf and the reads it goes by are Linux' own.
+    if [ "$(uname -s)" != Linux ]; then
+        echo "::error::the Maven repository is saved on Linux alone, and this runner is $(uname -s); a job here restores it and saves none"
+        exit 1
+    fi
     case "${JOB_STATUS-}" in
     success | failure | cancelled | skipped) ;;
     *) refuse job-status "must be success, failure, cancelled or skipped" ;;

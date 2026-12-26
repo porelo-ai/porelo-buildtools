@@ -258,16 +258,16 @@ class CheckSharedTest {
                 .contains("5 fault(s)");
     }
 
-    // Prevents every repository's check from going red while the copies of a changed shared file
-    // move, one repository at a time.
+    // Prevents every repository's check from going red between the release of a changed shared file
+    // and its own copy of it.
     @Test
-    void takesTheWholeStateAfterTheNextChangeAndNamesIt() throws IOException {
-        final Path folder = other();
+    void takesTheWholeStateBeforeAndNamesItAsStillToBeCopied() throws IOException {
+        final Path folder = before();
 
         assertThat(check(List.of(), directory)).as(stderr()).isEqualTo(0);
         assertThat(stdout())
-                .containsOnlyOnce("NEXT  " + folder + " is the shared " + CheckShared.FETCH)
-                .contains("after its next change");
+                .containsOnlyOnce("OLD   " + folder + " is the shared " + CheckShared.FETCH)
+                .contains("still to be copied");
         assertThat(check(List.of(folder.resolve("porelo-packages.sh")), directory))
                 .as("a file of it named itself: " + stderr())
                 .isEqualTo(0);
@@ -279,42 +279,41 @@ class CheckSharedTest {
         final String wrapper = "wrapper-dist.sh";
         final String script = "pinned.sh";
 
-        final Path folder = other();
+        final Path folder = before();
         Files.writeString(folder.resolve(wrapper), sharedFetch(wrapper));
         assertThat(check(List.of(), directory))
-                .as("today's wrapper-dist.sh beside the next pinned.sh")
+                .as("the new wrapper-dist.sh beside the old pinned.sh")
                 .isEqualTo(Stop.REFUSED);
         assertThat(stderr()).contains(folder.resolve(script) + ":");
 
         err.reset();
-        other();
+        before();
         Files.writeString(folder.resolve(script), sharedFetch(script));
         assertThat(check(List.of(), directory))
-                .as("today's pinned.sh beside the next wrapper-dist.sh")
+                .as("the new pinned.sh beside the old wrapper-dist.sh")
                 .isEqualTo(Stop.REFUSED);
         assertThat(stderr()).contains(folder.resolve(wrapper) + ":");
     }
 
     @Test
-    void refusesTheSecondStateWithOneByteChangedOrAFileMoreOrLess() throws IOException {
-        final Path folder = other();
-        Files.writeString(
-                folder.resolve("pinned.sh"), Files.readString(folder.resolve("pinned.sh")) + "#");
+    void refusesTheStateBeforeWithOneByteChangedOrAFileMoreOrLess() throws IOException {
+        final Path folder = before();
+        Files.writeString(folder.resolve("pinned.sh"), sharedPinned() + "#");
         assertThat(check(List.of(), directory)).as("one byte").isEqualTo(Stop.REFUSED);
 
-        other();
+        before();
         Files.writeString(folder.resolve("own.sh"), "echo own\n");
         assertThat(check(List.of(), directory)).as("a file more").isEqualTo(Stop.REFUSED);
 
-        other();
+        before();
         Files.createDirectory(folder.resolve("extra"));
         assertThat(check(List.of(), directory)).as("a folder more").isEqualTo(Stop.REFUSED);
 
-        other();
+        before();
         Files.delete(folder.resolve("wrapper-dist.sh"));
         assertThat(check(List.of(), directory)).as("a file less").isEqualTo(Stop.REFUSED);
 
-        other();
+        before();
         final Path elsewhere = directory.resolve("elsewhere.sh");
         Files.move(folder.resolve("pinned.sh"), elsewhere);
         Files.createSymbolicLink(folder.resolve("pinned.sh"), elsewhere);
@@ -881,8 +880,8 @@ class CheckSharedTest {
         return Files.writeString(root.resolve(PINNED), text, StandardCharsets.UTF_8);
     }
 
-    /** The whole shared folder in the second state, in place of what is there. */
-    private Path other() throws IOException {
+    /** The whole shared folder as it was before its last change, in place of what is there. */
+    private Path before() throws IOException {
         final Path folder = directory.resolve(CheckShared.FETCH);
         if (Files.exists(folder)) {
             try (java.util.stream.Stream<Path> held = Files.walk(folder)) {
@@ -901,7 +900,7 @@ class CheckSharedTest {
                         "porelo-packages.sh",
                         "wrapper-dist.sh")) {
             Files.copy(
-                    Path.of("src/test/resources/shared-other").resolve(changed + ".txt"),
+                    Path.of("src/test/resources/shared-before").resolve(changed + ".txt"),
                     folder.resolve(changed),
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }

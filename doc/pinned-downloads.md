@@ -8,7 +8,7 @@ In detail: [Pinned downloads in detail](pinned-downloads-details.md).
 
 ## Install the pinned GraalVM in a job
 
-You want the pinned GraalVM for the rest of a job, on Linux or Windows:
+You want the pinned GraalVM for the rest of a job, on Linux, on Windows or on a Mac with Apple silicon:
 
 ```
 porelo-machines jdk --github
@@ -43,10 +43,12 @@ command comes from a variable, never from `pinned_retry`'s standard input, which
 When your standard input is a terminal, the command gets `/dev/null` as its input instead, and it ignores SIGTTOU and
 SIGTTIN: it runs in a process group of its own, which is never the terminal's foreground, so a command that sets the
 terminal goes on, and one that reads it gets end of input or an error at once instead of waiting until its attempt
-ends.
+ends. On a Mac this does not reach what a shell script starts: bash 3.2 there gives its children SIGTTOU back, so a
+script whose child sets the terminal waits until its attempt ends.
 
 `pinned.sh` lies in `.github/actions/porelo-fetch/`, a folder a repository copies whole and unchanged from
-porelo-buildtools. It needs bash, curl and sha256sum, so it runs on a runner, in a VM and in a container.
+porelo-buildtools. It needs bash, curl and sha256sum, or macOS' own tools in
+its place, so it runs on a runner of Linux, Windows or macOS, in a VM and in a container.
 
 What the two say goes to standard error, so it reaches the log.
 
@@ -87,7 +89,8 @@ It reads `distributionUrl` and `distributionSha256Sum` from `.mvn/wrapper/maven-
 `gradle/wrapper/gradle-wrapper.properties`, and fails naming the file and the key when one is missing, given twice,
 not an https address or not 64 hex digits. It fetches the archive with `pinned_fetch` and places it where the wrapper
 looks, in Maven's user home (`MAVEN_USER_HOME`) and in Gradle's (`GRADLE_USER_HOME`). A distribution
-already there is kept and nothing is fetched. It needs bash, curl, sha256sum, and unzip or tar.
+already there is kept and nothing is fetched. It needs bash, curl, sha256sum or shasum, and unzip or tar;
+on Windows, whose bash has no unzip, the system's own `tar.exe` unpacks the zip.
 
 ## Fetch a pinned image
 

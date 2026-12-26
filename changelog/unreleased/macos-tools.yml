@@ -1,0 +1,2 @@
+title: "The `pinned-jdk` action runs on macOS on Apple silicon, there with `shfmt: 'false'`, and its bootstrap `build` on Windows; `pinned.sh` and `wrapper-dist.sh` run with macOS' own tools, and `wrapper-dist.sh` unpacks with Windows' own `tar.exe` where there is no unzip; a pin that is no sha256 and a clock that cannot be read end a fetch; `check-shared` takes the whole state of `porelo-fetch` before this change until every copy has moved."
+type: added

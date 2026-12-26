@@ -5,9 +5,9 @@
 # 'uses: porelo-ai/porelo-buildtools/.github/actions/pinned-jdk@<40 hex> # vX.Y.Z' and keeps none of its own;
 # this repository's own workflows call it by './.github/actions/pinned-jdk'.
 #
-# On Linux on x86-64 and arm64, and on Windows on x86-64. Bootstrapped from the runner's own Java 25
-# (JAVA_HOME_25_X64), which runs porelo-machines once to install the pinned one; nothing that JDK compiles is
-# published. Needs the repository checked out. How the tool is reached is the input 'bootstrap'; what else differs
+# On Linux on x86-64 and arm64, on Windows on x86-64, and on macOS on Apple silicon, there with 'shfmt' false.
+# Bootstrapped from the runner's own Java 25 (JAVA_HOME_25_X64, on a Mac JAVA_HOME_25_arm64), which runs porelo-machines
+# once to install the pinned one; nothing that JDK compiles is published. Needs the repository checked out. How the tool is reached is the input 'bootstrap'; what else differs
 # between repositories is the other inputs, each defaulting to what this repository's own Build does.
 #
 # Also the shfmt porelo-parent pins (shfmt.version), which Spotless checks every *.sh against in validate and does not
@@ -17,8 +17,8 @@
 # rule in pinned.sh, which PinnedRetry in porelo-pinned-rule follows too. The action finds the porelo-fetch folder
 # beside it through GITHUB_ACTION_PATH, never through the caller's checkout, and uses only what the runners of
 # GitHub and of Forgejo both set: GITHUB_ACTION_PATH, RUNNER_TEMP, GITHUB_SERVER_URL, github.token and the runner's
-# JAVA_HOME_25_X64, besides the job's own environment. On arm64 every cache key starts with 'arm64-': a job that
-# prunes keeps only the newest entry under a prefix, and two jobs of one run would share the Maven key.
+# Java 25, besides the job's own environment. On arm64 every cache key starts with 'arm64-', on macOS with 'macos-': a
+# job that prunes keeps only the newest entry under a prefix, and two jobs of one run would share the Maven key.
 #
 # Called remotely on a Forgejo runner (v13.2.0), the action's Post step fails creating the .claude/skills link this
 # repository holds, which the same action without the link does not; the nested cache's Post then does not run and the
@@ -54,7 +54,7 @@ inputs:
         description: The poms hashFiles names in the Maven cache key.
         default: '**/pom.xml'
     shfmt:
-        description: "'true' installs the pinned shfmt on the PATH of a Linux runner; 'false' installs none."
+        description: "'true' installs the pinned shfmt on the PATH of a Linux runner and is refused on macOS; 'false' installs none."
         default: 'true'
     shfmt-pin-file:
         description: >-
@@ -95,16 +95,18 @@ outputs:
 runs:
     using: composite
     steps:
-        # What differs by the processor, asked once: the pins below exist for these two alone.
-        - name: The runner's processor
+        # What differs by the system and its processor, asked once: a GraalVM is pinned for these alone.
+        - name: The runner's system
           id: runner
           shell: bash
           run: |
               set -eu
-              case "$(uname -m)" in
-                  x86_64) echo "cache=" >> "$GITHUB_OUTPUT" ;;
-                  aarch64) echo "cache=arm64-" >> "$GITHUB_OUTPUT" ;;
-                  *) echo "::error::nothing is pinned for the processor $(uname -m), only for x86_64 and aarch64"; exit 1 ;;
+              case "$(uname -s) $(uname -m)" in
+                  "Darwin arm64") echo "cache=macos-" >> "$GITHUB_OUTPUT" ;;
+                  Darwin*) echo "::error::on macOS a GraalVM is pinned for Apple silicon (arm64) alone, and this Mac is $(uname -m)"; exit 1 ;;
+                  *" x86_64") echo "cache=" >> "$GITHUB_OUTPUT" ;;
+                  *" aarch64" | *" arm64") echo "cache=arm64-" >> "$GITHUB_OUTPUT" ;;
+                  *) echo "::error::nothing is pinned for $(uname -s) on $(uname -m), only for x86_64 and arm64"; exit 1 ;;
               esac
 
         # An input this action does not know is refused before anything runs, never read as a default.
@@ -126,6 +128,7 @@ runs:
               case "$UPDATE" in true | false) ;; *) refuse update-snapshots "must be true or false" ;; esac
               case "$SHFMT" in true | false) ;; *) refuse shfmt "must be true or false" ;; esac
               case "$REGISTRY_CHECK" in true | false) ;; *) refuse snapshot-registry-check "must be true or false" ;; esac
+              [ "$SHFMT" = false ] || [ "$RUNNER_OS" != macOS ] || refuse shfmt "must be false on macOS, for which no shfmt is pinned; a job on Linux checks the shell scripts"
               [ -z "$PIN_FILE" ] || [ "$SHFMT" = true ] || refuse shfmt-pin-file "is set while shfmt is not true"
               case "$CLASS_PATH_FILE" in *$'\n'*) refuse class-path-file "holds a newline" ;; esac
 
@@ -164,9 +167,10 @@ runs:
                   ${{ steps.runner.outputs.cache }}maven-${{ runner.os }}-
 
         # Every restored file is marked unread, at the epoch: the runner's relatime then records the first read of each,
-        # and maven-cache-keep keeps only the files read after this step.
+        # and maven-cache-keep keeps only the files read after this step. Left out on macOS, whose touch takes another
+        # form of date: a job there restores the repository and saves none.
         - name: Mark the restored Maven repository unread
-          if: inputs.build-tool == 'maven'
+          if: inputs.build-tool == 'maven' && runner.os != 'macOS'
           id: maven-unread
           shell: bash
           env:
@@ -276,16 +280,18 @@ runs:
               UPDATE: ${{ inputs.update-snapshots }}
           run: |
               set -eu
-              if [ -z "${JAVA_HOME_25_X64:-}" ]; then
-                  echo "::error::this runner has no Java 25 to install the pinned GraalVM with (JAVA_HOME_25_X64)"
+              export JAVA_HOME="${JAVA_HOME_25_X64:-${JAVA_HOME_25_arm64:-}}"
+              if [ -z "$JAVA_HOME" ]; then
+                  echo "::error::this runner has no Java 25 to install the pinned GraalVM with (JAVA_HOME_25_X64, JAVA_HOME_25_arm64)"
                   exit 1
               fi
-              export JAVA_HOME="$JAVA_HOME_25_X64"
               # The wrapper's Maven is a pinned file, fetched by the one rule with the mirror second and placed where
               # mvnw looks, so mvnw fetches nothing itself; one already there is kept.
               bash "$GITHUB_ACTION_PATH/../porelo-fetch/wrapper-dist.sh" maven
               update=()
               [ "$UPDATE" != true ] || update=(-U)
+              # The style check runs shfmt, which is pinned for Linux alone; a job there checks the same tree.
+              [ "$RUNNER_OS" = Linux ] || export MAVEN_ARGS="${MAVEN_ARGS:-} -Dspotless.check.skip=true"
               file=$CLASS_PATH_FILE
               case "$BOOTSTRAP" in
                   build) : "${file:=machines/target/jdk-cp.txt}" ;;
@@ -301,8 +307,9 @@ runs:
                       ./mvnw -B -q -s settings.xml -pl machines -am install -DskipTests
                       ./mvnw -B -q -s settings.xml -pl machines dependency:build-classpath -Dmdep.outputFile="$file"
                       # The class path to run the module just built.
-                      whole=$(cat "$file")
-                      printf '%s:%s\n' "$PWD/machines/target/classes" "$whole" > "$file.whole"
+                      whole=$(cat "$file") own=$PWD/machines/target/classes separator=:
+                      [ "$RUNNER_OS" != Windows ] || { own=$(cygpath -m "$own"); separator=';'; }
+                      printf '%s%s%s\n' "$own" "$separator" "$whole" > "$file.whole"
                       mv "$file.whole" "$file"
                       ;;
                   ci-tools)
@@ -363,7 +370,7 @@ runs:
               PORELO_PINNED_GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}
           run: |
               set -eu
-              export JAVA_HOME="$JAVA_HOME_25_X64"
+              export JAVA_HOME="${JAVA_HOME_25_X64:-${JAVA_HOME_25_arm64:-}}"
               if [ -n "$CLASS_PATH_FILE" ]; then
                   tools=$(cat "$CLASS_PATH_FILE")
                   "$JAVA_HOME/bin/java" -cp "$tools" \
@@ -399,7 +406,16 @@ runs:
         - name: The Gradle Wrapper's jar
           if: inputs.build-tool == 'gradle'
           shell: bash
-          run: sha256sum -c gradle/wrapper/gradle-wrapper.jar.sha256
+          run: |
+              set -eu
+              . "$GITHUB_ACTION_PATH/../porelo-fetch/pinned.sh"
+              jar=gradle/wrapper/gradle-wrapper.jar
+              # As sha256sum -c reads it: a last line without its end counts, and so do capital digits.
+              read -r pinned _ < "$jar.sha256" || [ -n "$pinned" ]
+              pinned=$(printf %s "$pinned" | tr A-F a-f)
+              got=$(pinned_sha256 "$jar")
+              [[ $pinned =~ ^[0-9a-f]{64}$ ]] && [ "$got" = "$pinned" ] \
+                  || { echo "::error::$jar has the digest $got, not the one $jar.sha256 names"; exit 1; }
 
         # The wrapper's own download has no retry, no second source and no stall limit, so it finds Gradle in place.
         - name: The Gradle Wrapper's distribution
@@ -412,11 +428,11 @@ runs:
           shell: bash
           run: |
               set -eu
-              if [ -z "${JAVA_HOME_25_X64:-}" ]; then
-                  echo "::error::this runner has no Java 25 to install the pinned GraalVM with (JAVA_HOME_25_X64)"
+              export JAVA_HOME="${JAVA_HOME_25_X64:-${JAVA_HOME_25_arm64:-}}"
+              if [ -z "$JAVA_HOME" ]; then
+                  echo "::error::this runner has no Java 25 to install the pinned GraalVM with (JAVA_HOME_25_X64, JAVA_HOME_25_arm64)"
                   exit 1
               fi
-              export JAVA_HOME="$JAVA_HOME_25_X64"
               # porelo-machines from Central at gradle/libs.versions.toml's porelo-buildtools, run by that Java. The
               # daemon is not kept: the next step's Gradle runs on the GraalVM this installs.
               ./gradlew -q --no-daemon machines -Pmachines.args="jdk --github"

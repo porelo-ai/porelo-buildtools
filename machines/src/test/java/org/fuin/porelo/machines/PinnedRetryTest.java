@@ -123,15 +123,13 @@ class PinnedRetryTest {
         final Ran ran =
                 shell(
                         "a=$(pinned_now); SECONDS=100000; b=$(pinned_now); SECONDS=-100000;"
-                                + " c=$(pinned_now); read -r up _ </proc/uptime;"
-                                + " echo \"$a $b $c ${up%%.*}\"",
+                                + " c=$(pinned_now); "
+                                + uptime()
+                                + "; echo \"$a $b $c $up\"",
                         "exit 99");
 
         assertThat(ran.exit()).as(ran.out()).isZero();
-        final long[] seen =
-                java.util.Arrays.stream(ran.out().strip().split(" "))
-                        .mapToLong(Long::parseLong)
-                        .toArray();
+        final long[] seen = numbers(ran);
         assertThat(seen[1] - seen[0])
                 .as("SECONDS set forward does not move the clock")
                 .isBetween(0L, 1L);
@@ -139,6 +137,121 @@ class PinnedRetryTest {
                 .as("SECONDS set back does not move it back")
                 .isBetween(0L, 1L);
         assertThat(seen[3] - seen[2]).as("the clock is the uptime's").isBetween(0L, 1L);
+    }
+
+    // Prevents every fetch on a Mac from ending before it starts: with no /proc the system's
+    // counting clock is read, in whole seconds, and no caller moves it either.
+    @Test
+    void theShellsClockCountsUpWhereTheSystemHasNoUptimeFile()
+            throws IOException, InterruptedException {
+        final Ran ran =
+                shell(
+                        "pinned_uptime="
+                                + dir.resolve("none")
+                                + "; a=$(pinned_now); SECONDS=100000; command -p sleep 1;"
+                                + " b=$(pinned_now); echo \"$a $b\"",
+                        "exit 99");
+
+        assertThat(ran.exit()).as(ran.out()).isZero();
+        final long[] seen = numbers(ran);
+        assertThat(seen[1] - seen[0]).as("a second later").isBetween(1L, 3L);
+    }
+
+    // Prevents an uptime that is no number from passing as one, which would keep no deadline.
+    @Test
+    void theShellRefusesAnUptimeThatIsNoNumber() throws IOException, InterruptedException {
+        final Path uptime = Files.writeString(dir.resolve("uptime"), "soon 1\n");
+
+        final Ran ran =
+                shell("pinned_uptime=" + uptime + "; pinned_now || echo refused", "exit 99");
+
+        assertThat(ran.out()).contains("the system's uptime cannot be read").endsWith("refused\n");
+    }
+
+    // Prevents a clock that fails between two attempts from counting as no time at all, which would
+    // try on past the deadline.
+    @Test
+    void theShellEndsAFetchWhoseClockFailsOnTheWay() throws IOException, InterruptedException {
+        final Path read = dir.resolve("read");
+
+        final Ran ran =
+                shell(
+                        "pinned_now() { [ ! -e "
+                                + read
+                                + " ] || return 1; : >"
+                                + read
+                                + "; echo 5; }; pinned_fetch https://example.invalid/tool "
+                                + sha("pinned")
+                                + " "
+                                + dir.resolve("tool")
+                                + " || echo ended",
+                        "echo asked >&2; exit 7");
+
+        assertThat(ran.out()).contains("ended").doesNotContain("asked");
+    }
+
+    // Prevents a pin left empty from matching a file whose digest could not be read.
+    @Test
+    void theShellRefusesAPinThatIsNoDigest() throws IOException, InterruptedException {
+        final Ran ran =
+                shell(
+                        "pinned_fetch https://example.invalid/tool '' "
+                                + dir.resolve("tool")
+                                + " || echo ended",
+                        "echo asked >&2; exit 7");
+
+        assertThat(ran.out())
+                .contains("is pinned by no sha256")
+                .contains("ended")
+                .doesNotContain("asked");
+    }
+
+    // Prevents a Mac without sha256sum from checking nothing, or from refusing the right file; and
+    // a name with a backslash, as Windows writes them, from changing the digest that is read.
+    @Test
+    void theShellReadsTheSameDigestWithEitherTool() throws IOException, InterruptedException {
+        final Path file = Files.writeString(dir.resolve("a\\b"), "pinned");
+        final Path tools = Files.createDirectories(dir.resolve("tools"));
+        for (final String tool : List.of("shasum", "cut")) {
+            Files.createSymbolicLink(tools.resolve(tool), which(tool));
+        }
+
+        final Ran ran =
+                shell(
+                        "pinned_sha256 '"
+                                + file
+                                + "'; PATH="
+                                + tools
+                                + "; pinned_sha256 '"
+                                + file
+                                + "'",
+                        "exit 99");
+
+        assertThat(ran.out().lines())
+                .as("sha256sum where it is, shasum where it is not")
+                .containsExactly(sha("pinned"), sha("pinned"));
+    }
+
+    /** Sets {@code up} to the uptime by the system's own word: /proc, or the Mac's boot time. */
+    private static String uptime() {
+        return Files.exists(Path.of("/proc/uptime"))
+                ? "read -r up _ </proc/uptime; up=${up%%.*}"
+                : "up=$(/usr/bin/perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC"
+                        + " -e 'print int clock_gettime(CLOCK_MONOTONIC)')";
+    }
+
+    private static long[] numbers(Ran ran) {
+        return java.util.Arrays.stream(ran.out().strip().split(" "))
+                .mapToLong(Long::parseLong)
+                .toArray();
+    }
+
+    private static Path which(String tool) {
+        return Stream.of(System.getenv("PATH").split(File.pathSeparator))
+                .map(folder -> Path.of(folder, tool))
+                .filter(Files::isExecutable)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException(tool + " is not on the PATH"));
     }
 
     @Test
@@ -984,12 +1097,24 @@ class PinnedRetryTest {
     void theShellEndsACommandThatSetsTheTerminalItOpensItself()
             throws IOException, InterruptedException {
         final Ran ran =
-                onTerminal(
-                        "pinned_attempted 30 sh -c 'stty -echo < /dev/tty; echo marker'; echo"
-                                + " \"status $?\"");
+                onTerminal("pinned_attempted 30 " + setsTheTerminal() + "; echo \"status $?\"");
 
         assertThat(ran.out()).contains("marker").contains("status 0");
         assertThat(ran.exit()).as(ran.out()).isZero();
+    }
+
+    /**
+     * A command that opens the terminal and turns its echo off. On a Mac it is one program: a shell
+     * there, bash 3.2, gives what it starts SIGTTOU back, so its stty is stopped until the attempt
+     * ends.
+     */
+    private static String setsTheTerminal() {
+        return System.getProperty("os.name").startsWith("Mac")
+                ? "perl -MPOSIX -e 'open(my $t, q(+<), q(/dev/tty)) or die;"
+                        + " my $a = POSIX::Termios->new; $a->getattr(fileno $t);"
+                        + " $a->setlflag($a->getlflag & ~ECHO);"
+                        + " $a->setattr(fileno $t, TCSADRAIN) or die; print qq(marker\\n)'"
+                : "sh -c 'stty -echo < /dev/tty; echo marker'";
     }
 
     // Prevents a command that reads the terminal from waiting until its attempt ends: the read
@@ -1020,9 +1145,10 @@ class PinnedRetryTest {
     }
 
     /**
-     * Runs the body in bash as the foreground of a new pseudo-terminal, through util-linux {@code
-     * script}, with the script's functions loaded. The run is bounded; what it left behind is
-     * killed. A missing {@code script} skips the test, and fails it on GitHub.
+     * Runs the body in bash as the foreground of a new pseudo-terminal, through the system's {@code
+     * script} (util-linux', or the Mac's, which takes the command as its last words), with the
+     * script's functions loaded. The run is bounded; what it left behind is killed. A missing
+     * {@code script} skips the test, and fails it on GitHub.
      */
     private Ran onTerminal(String body) throws IOException, InterruptedException {
         if (!Stream.of(System.getenv("PATH").split(File.pathSeparator))
@@ -1037,7 +1163,15 @@ class PinnedRetryTest {
         Files.writeString(driver, ". \"" + SCRIPT.toAbsolutePath() + "\"\n" + body + "\n");
         final Path out = dir.resolve("terminal.out");
         final Process script =
-                new ProcessBuilder("script", "-qec", "bash " + driver, "/dev/null")
+                new ProcessBuilder(
+                                System.getProperty("os.name").startsWith("Mac")
+                                        ? List.of(
+                                                "script",
+                                                "-q",
+                                                "/dev/null",
+                                                "bash",
+                                                driver.toString())
+                                        : List.of("script", "-qec", "bash " + driver, "/dev/null"))
                         .redirectErrorStream(true)
                         .redirectOutput(out.toFile())
                         .start();

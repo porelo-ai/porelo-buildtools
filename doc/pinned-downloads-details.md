@@ -39,8 +39,8 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
 ### The `prune` job
 
 - **What it deletes:** build.yml's `prune` job deletes every older entry under each prefix, `maven-Linux-`,
-  `maven-wrapper-Linux-`, `pinned-shfmt-` and `pinned-graalvm-`, and under the same four with `arm64-` before them, of
-  the Build's own ref only.
+  `maven-wrapper-Linux-`, `pinned-shfmt-` and `pinned-graalvm-`, under the same four with `arm64-` before them, and
+  under `macos-maven-wrapper-macOS-` and `macos-pinned-graalvm-`, of the Build's own ref only.
 - **What it keeps:** the key the build restored or saved. It deletes nothing of a prefix whose key is not stored for
   that ref.
 - **Scope:** it takes only those prefixes, each with a key of its own.
@@ -65,6 +65,14 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
   source is the pinned address, the mirror's or the cached archive, with
   `; JAVA_HOME and PATH set for the rest of the job` after it under `--github`.
 - **`--print-sha256`** prints that system's digest alone.
+
+### The `pinned-jdk` action on a Mac
+
+- **`shfmt` must be `false`:** no shfmt is pinned for macOS, and the action refuses `true` there. A job on Linux checks
+  the shell scripts, and the action's own Maven runs leave the style check out on macOS and Windows; a job's own Maven
+  runs there pass `-Dspotless.check.skip=true`.
+- **The Maven repository** is restored and never saved: `maven-cache-keep` runs on Linux alone.
+- **Packages and images** are fetched on Linux alone; both steps stop on another system and say so.
 
 ### One pin for every build of a release
 

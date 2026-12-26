@@ -1,2 +1,2 @@
-title: "`porelo-machines jdk` installs the pinned GraalVM on macOS on Apple silicon, with the home inside the archive's bundle; `check-shared` takes the whole state of `porelo-fetch` after its next change beside today's, never a mixture, so the copies can move one repository at a time."
+title: "`porelo-machines jdk` installs the pinned GraalVM on macOS on Apple silicon, with the home inside the archive's bundle."
 type: added

@@ -175,6 +175,213 @@ class WrapperDistTest {
                 .containsExactly("a2l6ltp3k1vth6lwipzm5p2jp", "9925cc1d", gradleHash("x"));
     }
 
+    // Prevents a Mac from fetching Maven and never placing it: its mv knows no -T, and without
+    // /proc, sha256sum and md5sum both distributions are still checked and placed.
+    @Test
+    void itPlacesBothDistributionsWithAMacsTools() throws Exception {
+        final byte[] archive = fakeMavenZip("apache-maven-9.9.9");
+        final Path project = mavenProject(MAVEN_URL, sha256(archive));
+        final Path served = Files.write(dir.resolve("served.zip"), archive);
+        final Path tools = macTools();
+
+        final Ran placed = onAMac(project, curl("serve " + served, "refuse"), tools, "maven");
+
+        assertThat(placed.exit()).as(placed.out()).isZero();
+        final Path parent = dir.resolve("m2/wrapper/dists/apache-maven-9.9.9");
+        final Path place;
+        try (Stream<Path> found = Files.list(parent)) {
+            place = found.toList().getFirst();
+        }
+        assertNothingBesides(parent, place);
+        assertThat(place.resolve("bin/mvn")).isRegularFile();
+
+        // A folder already there is never moved into: a half one fails, and is left as it was.
+        Files.delete(place.resolve("bin/mvn"));
+        final Ran half = onAMac(project, curl("serve " + served, "refuse"), tools, "maven");
+        assertThat(half.exit()).as(half.out()).isEqualTo(1);
+        assertThat(half.out()).contains("is there without bin/mvn");
+        assertThat(place.resolve("dist")).as("moved into the half one").doesNotExist();
+
+        final Ran hash =
+                start(
+                        new ProcessBuilder(
+                                        "/bin/bash",
+                                        "-c",
+                                        "PATH="
+                                                + tools
+                                                + "; . "
+                                                + SCRIPT
+                                                + "; wrapper_hash_gradle x")
+                                .directory(dir.toFile()),
+                        dir);
+        assertThat(hash.out().strip()).as("the MD5 by the Mac's md5").isEqualTo(gradleHash("x"));
+    }
+
+    private Ran onAMac(Path project, String curl, Path tools, String what)
+            throws IOException, InterruptedException {
+        Files.writeString(tools.resolve("curl"), "#!/bin/sh\n" + curl + "\n");
+        tools.resolve("curl").toFile().setExecutable(true);
+        return start(
+                new ProcessBuilder(
+                                "/bin/bash",
+                                "-c",
+                                "PATH="
+                                        + tools
+                                        + "; set -- \"$1\" \"$2\"; . \"$0\";"
+                                        + " pinned_uptime=/nowhere; wrapper_main \"$@\"",
+                                SCRIPT.toString(),
+                                what,
+                                project.toString())
+                        .directory(project.toFile()),
+                tools);
+    }
+
+    /**
+     * A folder that holds what the script runs, and in place of what a Mac lacks its own: shasum
+     * for sha256sum, md5 for md5sum, and an mv that knows neither {@code -T} nor {@code --version}.
+     */
+    private Path macTools() throws IOException {
+        final Path tools = Files.createDirectories(dir.resolve("mac"));
+        for (final String tool :
+                List.of(
+                        "basename",
+                        "cp",
+                        "cut",
+                        "dirname",
+                        "find",
+                        "grep",
+                        "mkdir",
+                        "mktemp",
+                        "rm",
+                        "sed",
+                        "shasum",
+                        "tr",
+                        "unzip",
+                        "wc")) {
+            Files.createSymbolicLink(tools.resolve(tool), which(tool));
+        }
+        Files.writeString(
+                tools.resolve("mv"),
+                "#!/bin/sh\ncase $1 in -T | --version) echo \"mv: illegal option $1\" >&2; exit 64 ;;"
+                        + " esac\nexec "
+                        + which("mv")
+                        + " \"$@\"\n");
+        tools.resolve("mv").toFile().setExecutable(true);
+        final boolean mac = System.getProperty("os.name").startsWith("Mac");
+        Files.writeString(
+                tools.resolve("md5"),
+                "#!/bin/sh\n[ \"$*\" = -q ] || exit 64\n"
+                        + (mac ? which("md5") + " -q" : which("md5sum") + " | cut -d' ' -f1")
+                        + "\n");
+        tools.resolve("md5").toFile().setExecutable(true);
+        return tools;
+    }
+
+    // Prevents a Build on Windows from ending because its bash has no unzip: the system's own tar
+    // reads the zip, and its CR LF lines hide neither an entry that leaves the folder nor a link.
+    @Test
+    void itUnpacksWithWindowsOwnTarWhereThereIsNoUnzip() throws Exception {
+        final Path tools = windowsTools();
+        final byte[] good = fakeMavenZip("apache-maven-9.9.9");
+
+        final Ran placed = onWindows(good, tools);
+
+        assertThat(placed.exit()).as(placed.out()).isZero();
+        try (Stream<Path> found = Files.walk(dir.resolve("m2/wrapper/dists/apache-maven-9.9.9"))) {
+            assertThat(found.filter(path -> path.endsWith("bin/mvn"))).hasSize(1);
+        }
+        for (final String leaving : List.of("top/..", "../evil", "top\\evil")) {
+            home = "m" + leaving.length();
+            final Ran ran =
+                    onWindows(
+                            fakeZip(Map.of("top/bin/mvn", "#!/bin/sh\n", leaving, "planted\n")),
+                            tools);
+
+            assertThat(ran.exit()).as(leaving + ": " + ran.out()).isEqualTo(1);
+            assertThat(ran.out()).as(leaving).contains("leaves the folder");
+            assertNothingPlaced(dir.resolve(home));
+        }
+        home = "linked";
+        final Ran linked = onWindows(asLinks(good), tools);
+        assertThat(linked.exit()).as(linked.out()).isEqualTo(1);
+        assertThat(linked.out()).contains("holds a link");
+        assertNothingPlaced(dir.resolve(home));
+    }
+
+    // Prevents a zip with a link from being unpacked by unzip either.
+    @Test
+    void aZipThatHoldsALinkIsRefusedAndNothingIsPlaced() throws Exception {
+        final byte[] archive = asLinks(fakeMavenZip("apache-maven-9.9.9"));
+        final Path project = mavenProject(MAVEN_URL, sha256(archive));
+        final Path served = Files.write(dir.resolve("served.zip"), archive);
+
+        final Ran ran = run(project, curl("serve " + served, "refuse"), "maven");
+
+        assertThat(ran.exit()).as(ran.out()).isEqualTo(1);
+        assertThat(ran.out()).contains("holds a link");
+        assertNothingPlaced(dir.resolve("m2"));
+    }
+
+    private Ran onWindows(byte[] archive, Path tools) throws Exception {
+        final Path project = mavenProject(MAVEN_URL, sha256(archive));
+        final Path served = Files.write(dir.resolve("served.zip"), archive);
+        return onAMac(project, curl("serve " + served, "refuse"), tools, "maven");
+    }
+
+    /**
+     * The tools without unzip, and what Git's bash on Windows has in its place: cygpath, and in the
+     * system's folder a tar.exe that lists a zip's entries as bsdtar does, each line ended by CR
+     * LF.
+     */
+    private Path windowsTools() throws IOException {
+        final Path tools = macTools();
+        Files.delete(tools.resolve("unzip"));
+        final Path system = Files.createDirectories(dir.resolve("system32"));
+        final Path cygpath = tools.resolve("cygpath");
+        Files.writeString(
+                cygpath,
+                "#!/bin/sh\ncase $1 in -S) echo " + system + " ;; -w) echo \"$2\" ;; esac\n");
+        cygpath.toFile().setExecutable(true);
+        final Path unzip = which("unzip");
+        final String lines = " | while IFS= read -r line; do printf '%s\\r\\n' \"$line\"; done";
+        final Path tar = system.resolve("tar.exe");
+        Files.writeString(
+                tar,
+                "#!/bin/sh\ncase $1 in\n-tf) "
+                        + unzip
+                        + " -Z1 \"$2\""
+                        + lines
+                        + " ;;\n-tvf) "
+                        + unzip
+                        + " -Z \"$2\""
+                        + lines
+                        + " ;;\n-xf) "
+                        + unzip
+                        + " -q \"$2\" -d \"$4\" ;;\n*) exit 64 ;;\nesac\n");
+        tar.toFile().setExecutable(true);
+        return tools;
+    }
+
+    /** The zip with every entry marked as a symbolic link. */
+    private static byte[] asLinks(byte[] archive) {
+        final byte[] zip = archive.clone();
+        final ByteBuffer buffer = ByteBuffer.wrap(zip).order(ByteOrder.LITTLE_ENDIAN);
+        for (int at = 0; at + 46 < zip.length; at++) {
+            if (buffer.getInt(at) == 0x02014b50) {
+                buffer.putInt(at + 38, 0120777 << 16);
+            }
+        }
+        return zip;
+    }
+
+    private static Path which(String tool) {
+        return Stream.of(System.getenv("PATH").split(java.io.File.pathSeparator))
+                .map(folder -> Path.of(folder, tool))
+                .filter(Files::isExecutable)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException(tool + " is not on the PATH"));
+    }
+
     // Prevents a fetch for what is already there, which costs a Build the network it may lack.
     @Test
     void aDistributionAlreadyPlacedIsKeptAndNothingIsFetched() throws Exception {
@@ -226,7 +433,12 @@ class WrapperDistTest {
         tar(good, "-C", dir.resolve("tree").toString(), "apache-maven-9.9.9");
         final Path bad = dir.resolve("bad.tar.gz");
         Files.writeString(dir.resolve("planted"), "planted\n");
-        tar(bad, "--transform", "s|^|../|", "-C", dir.toString(), "planted");
+        // GNU tar and the Mac's own name the same rewriting differently.
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            tar(bad, "-s", "|^|../|", "-C", dir.toString(), "planted");
+        } else {
+            tar(bad, "--transform", "s|^|../|", "-C", dir.toString(), "planted");
+        }
 
         final Path project = mavenProject(url, sha256(Files.readAllBytes(good)));
         final Ran placed = run(project, curl("refuse", "serve " + good), "maven");

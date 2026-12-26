@@ -13,23 +13,22 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * A second state of the shared files, which a repository may hold beside the one porelo-release
- * carries while the copies move: whole, every file by its SHA-256, never mixed with the other. Here
- * it is the state after the files' next change.
+ * The state the shared files had before their last change, which a repository may still hold while
+ * the copies move: whole, every file by its SHA-256, never mixed with the state porelo-release
+ * carries.
  *
  * <p>The check reaches every repository with a snapshot, and the copies follow one repository at a
- * time, so no order of the pushes is free of a red check without it. The state is taken before the
- * files themselves change, so the change is checked by a porelo-release that knows it. It goes once
- * every repository holds the new state.
+ * time, so no order of the pushes is free of a red check without it. It goes once every repository
+ * holds the new state.
  */
-final class SharedOther {
+final class SharedBefore {
 
     /** Every file of {@link CheckShared#FETCH}, with its SHA-256. */
     static final Map<String, String> FETCH =
             Map.ofEntries(
                     Map.entry(
                             "image/action.yml",
-                            "6ff31837c0b9caa9805017b3c6ffe849257b99f6520f4c47405aabd69ab52039"),
+                            "9722aa7b9aba0f8e8d06eb28c4e882801fbb99579170f8d3bc00324403e3589f"),
                     Map.entry(
                             "mirrors/debian-security.list",
                             "f0e7111673a400087c9a40a9325732109322e0aa97eb628048fef332f70ee70f"),
@@ -47,24 +46,24 @@ final class SharedOther {
                             "92632e9f00aa3a998fc2f815225ec5e32418fb9c5d69e1ae89e44fa22b9f53ab"),
                     Map.entry(
                             "packages/action.yml",
-                            "7708684ac3bfbcb21fbab4ee208b6b7587137b358f11349de9cd291c704bb637"),
+                            "6da3521c09a200e7de9cd31d09af58b412b2a832dd0362733ca4094da8a26fee"),
                     Map.entry(
                             "pinned.sh",
-                            "95a23ba3f5e35fb158b1c2075308a0501081e923476166fe5638fe41e2a947fe"),
+                            "74c365e03858ce3666f0d92f93f637c881850ef450dd6bcf6ab50c239a79f837"),
                     Map.entry(
                             "porelo-image.sh",
-                            "fbaec480ba77640b6e8afa1b7dc4b916b8c19eff1309dd4ff3985169f0eacc22"),
+                            "5472e87b9c1ab10ad34a2bcfe2511f6fd71524e159ec1a2b101bad2b046d2263"),
                     Map.entry(
                             "porelo-packages.sh",
-                            "51ce5ad94acc5cbc14dceafea067513ee168bc50d6a5b33ef6c9f77e92bc1916"),
+                            "f9cf108136e1c3140a61f0aa2da91e0b6b45bcf85bfcb1651757277d034b10ae"),
                     Map.entry(
                             "wrapper-dist.sh",
-                            "f083087120a1b5782b35d8b9228861c2304ebbdd1e6713ecb97fd5078804ff15"));
+                            "0fab1322114fc330f183673742ae8ea277470f274657faa6e2f824a8661634c1"));
 
-    private SharedOther() {}
+    private SharedBefore() {}
 
     /**
-     * Whether a folder is the whole {@link CheckShared#FETCH} of the second state: each file there
+     * Whether a folder is the whole {@link CheckShared#FETCH} of the state before: each file there
      * with its digest, nothing else, no link.
      *
      * @param folder the folder
@@ -97,14 +96,18 @@ final class SharedOther {
     }
 
     /**
-     * The line that says a folder already holds the next state.
+     * The line that names what is still to be copied.
      *
-     * @param held the folder in that state
+     * @param held the folder or file in the state before
      * @param shared what porelo-buildtools calls it
      * @return the line
      */
     static String line(Path held, Object shared) {
-        return "NEXT  " + held + " is the shared " + shared + " after its next change";
+        return "OLD   "
+                + held
+                + " is the shared "
+                + shared
+                + " before its last change; still to be copied from porelo-buildtools";
     }
 
     private static String sha256(byte[] bytes) {

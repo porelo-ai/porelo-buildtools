@@ -208,11 +208,65 @@ jobs:
               with:
                   job-status: ${{ job.status }}
 
+    # The pinned GraalVM and the fetch scripts with macOS' own tools, as a repository's job on a Mac calls them. On GitHub
+    # alone: a host's forge has no such runner, and publishes without it.
+    macos:
+        name: The pinned GraalVM and the fetch scripts on macOS
+        if: >-
+            github.server_url == 'https://github.com'
+            && !(github.event_name == 'workflow_dispatch' && inputs.publish_only)
+        runs-on: macos-15
+        env:
+            MAVEN_SNAPSHOTS_URL: ${{ vars.MAVEN_SNAPSHOTS_URL }}
+            PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        outputs:
+            wrapper: ${{ steps.jdk.outputs.wrapper }}
+            graalvm: ${{ steps.jdk.outputs.graalvm }}
+        steps:
+            - name: A forge names its registry and its token
+              env:
+                  SERVER_URL: ${{ github.server_url }}
+              run: |
+                  [ "$SERVER_URL" != 'https://github.com' ] || exit 0
+                  [ -n "$MAVEN_SNAPSHOTS_URL" ] || { echo "::error::MAVEN_SNAPSHOTS_URL is empty on $SERVER_URL"; exit 1; }
+                  [ -n "$PORELO_PACKAGES_READ_TOKEN" ] || { echo "::error::PORELO_PACKAGES_READ_TOKEN is empty on $SERVER_URL"; exit 1; }
+
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: The pinned GraalVM
+              id: jdk
+              uses: ./.github/actions/pinned-jdk
+              with:
+                  shfmt: 'false'
+
+            - name: It compiles a program that runs
+              run: |
+                  set -eu
+                  [ "$(command -v java)" = "$JAVA_HOME/bin/java" ] || { echo "::error::java is $(command -v java), not the one in $JAVA_HOME"; exit 1; }
+                  java -version
+                  mkdir "$RUNNER_TEMP/marker"
+                  cd "$RUNNER_TEMP/marker"
+                  echo 'public class Marker { public static void main(String[] args) { System.out.println("marker"); } }' > Marker.java
+                  javac Marker.java
+                  native-image --no-fallback -march=armv8-a Marker marker
+                  [ "$(./marker)" = marker ]
+
+            # The style is checked by the build on Linux: no shfmt is pinned for a Mac.
+            - name: The fetch scripts' tests with the Mac's tools
+              run: |
+                  ./mvnw -B -s settings.xml -Dspotless.check.skip=true -pl machines -am verify \
+                      -Dtest='PinnedRetryTest,WrapperDistTest' -Dsurefire.failIfNoSpecifiedTests=false
+
     # Only the newest entry of each cache the builds restored or saved: the others are deleted, so a moved pin or a
     # changed pom leaves no old copy behind. A job of its own, as no code it fetches runs beside a token that deletes.
     # Only this ref's entries go. Another forge ages its caches out by its own rule.
     prune:
-        needs: [build, arm64]
+        needs: [build, arm64, macos]
         if: ${{ !cancelled() && needs.build.result != 'skipped' && github.server_url == 'https://github.com' }}
         runs-on: ubuntu-26.04
         timeout-minutes: 5
@@ -232,6 +286,8 @@ jobs:
                       arm64-maven-wrapper-${{ runner.os }}- ${{ needs.arm64.outputs.wrapper }}
                       arm64-pinned-shfmt- ${{ needs.arm64.outputs.shfmt }}
                       arm64-pinned-graalvm- ${{ needs.arm64.outputs.graalvm }}
+                      macos-maven-wrapper-macOS- ${{ needs.macos.outputs.wrapper }}
+                      macos-pinned-graalvm- ${{ needs.macos.outputs.graalvm }}
               run: |
                   set -euo pipefail
                   while read -r prefix keep; do
@@ -239,9 +295,10 @@ jobs:
                       if [ -z "${keep:-}" ]; then
                           continue
                       fi
-                      # The builds' outputs are their own words: only the four prefixes, each with a key of its own.
+                      # The builds' outputs are their own words: only these prefixes, each with a key of its own.
                       case ${prefix#arm64-} in
                           maven-Linux- | maven-wrapper-Linux- | pinned-shfmt- | pinned-graalvm-) ;;
+                          macos-maven-wrapper-macOS- | macos-pinned-graalvm-) ;;
                           *)
                               echo "::warning::the build named an unknown cache prefix; nothing of it is deleted"
                               continue
@@ -359,11 +416,12 @@ jobs:
             PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
         # 15 more for the mirror's fetches, which may each wait out the pinned rule.
         timeout-minutes: 50
-        needs: [build, arm64]
+        needs: [build, arm64, macos]
         # Or a dispatch on main with publish_only, where the build is skipped; every step here builds with -DskipTests.
         if: >-
             !cancelled() && ((needs.build.result == 'success'
-                && (needs.arm64.result == 'success' || github.server_url != 'https://github.com')
+                && ((needs.arm64.result == 'success' && needs.macos.result == 'success')
+                    || github.server_url != 'https://github.com')
                 && github.event_name == 'push'
                 && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
             || (github.event_name == 'workflow_dispatch' && inputs.publish_only && github.ref == 'refs/heads/main'))

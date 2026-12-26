@@ -493,7 +493,7 @@ class PinnedPackagesTest {
 
     /** What the machine says its processor is. */
     private void uname(String processor) throws IOException {
-        program("uname", "echo " + processor);
+        program("uname", "[ \"$1\" != -s ] || { echo Linux; exit; }; echo " + processor);
     }
 
     /** The versions the index serves of a package, the first being the candidate. */
