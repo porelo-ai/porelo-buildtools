@@ -52,6 +52,12 @@ class ArtifactoryCommandTest {
 
         final Map<String, String> indexes = new java.util.HashMap<>();
 
+        /** What is published, by target. */
+        final Map<String, String> published = new java.util.HashMap<>();
+
+        /** The target that stays unanswered, or empty for none. */
+        String down = "";
+
         private void fail() throws IOException {
             final IOException failure = failures.poll();
             if (failure != null) {
@@ -104,6 +110,27 @@ class ArtifactoryCommandTest {
             asked.add("index " + repository + " " + distribution + " " + architecture);
             fail();
             return Optional.ofNullable(indexes.get(architecture));
+        }
+
+        @Override
+        public Optional<String> sha256(String target) throws IOException {
+            asked.add("sha256 " + target);
+            fail();
+            if (target.equals(down)) {
+                throw unanswered("503");
+            }
+            return Optional.ofNullable(published.get(target)).map(FakeArtifactory::digest);
+        }
+
+        private static String digest(String text) {
+            try {
+                return java.util.HexFormat.of()
+                        .formatHex(
+                                java.security.MessageDigest.getInstance("SHA-256")
+                                        .digest(text.getBytes(StandardCharsets.UTF_8)));
+            } catch (java.security.NoSuchAlgorithmException ex) {
+                throw new IllegalStateException(ex);
+            }
         }
 
         @Override
@@ -587,7 +614,218 @@ class ArtifactoryCommandTest {
         assertThat(ArtifactoryCommand.fits(List.of("unreleased"))).as("no file").isFalse();
     }
 
+    private static final String DEBS = "porelo-dist-deb/pool/main/p/porelo-x/";
+
+    private static final String RPMS = "porelo-dist-rpm/releases/";
+
+    /** The files of a release in the order they are uploaded, each with its published place. */
+    private static final List<Map.Entry<String, String>> RELEASE =
+            List.of(
+                    Map.entry("amd64/porelo-x_1.0.0_amd64.deb", DEBS + "porelo-x_1.0.0_amd64.deb"),
+                    Map.entry("arm64/porelo-x_1.0.0_arm64.deb", DEBS + "porelo-x_1.0.0_arm64.deb"),
+                    Map.entry(
+                            "amd64/porelo-x-1.0.0-1.x86_64.rpm",
+                            RPMS + "porelo-x-1.0.0-1.x86_64.rpm"),
+                    Map.entry(
+                            "arm64/porelo-x-1.0.0-1.aarch64.rpm",
+                            RPMS + "porelo-x-1.0.0-1.aarch64.rpm"));
+
+    /** Builds the release's files and answers the call that names each with its folder. */
+    private String[] leftOfTheRelease() throws IOException {
+        final List<String> args = new ArrayList<>(List.of("left"));
+        for (final Map.Entry<String, String> each : RELEASE) {
+            final Path file = dir.resolve(each.getKey());
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, bytesOf(each));
+            args.add(file.toString());
+            args.add(each.getValue().substring(0, each.getValue().lastIndexOf('/') + 1));
+        }
+        return args.toArray(String[]::new);
+    }
+
+    private static String bytesOf(Map.Entry<String, String> file) {
+        return "bytes of " + file.getKey();
+    }
+
+    private void publish(List<Map.Entry<String, String>> files) {
+        files.forEach(each -> artifactory.published.put(each.getValue(), bytesOf(each)));
+    }
+
+    // Prevents a release from staying published for one architecture alone.
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 1, 2, 3})
+    void leavesExactlyTheFilesNotPublishedYetInTheirOrder(int published) throws Exception {
+        final String[] call = leftOfTheRelease();
+        publish(RELEASE.subList(0, published));
+
+        assertThat(run(call)).as(said()).isZero();
+        assertThat(stdout().lines())
+                .as("what is left after %d of 4 uploads, as it was given", published)
+                .containsExactlyElementsOf(
+                        RELEASE.subList(published, RELEASE.size()).stream()
+                                .map(each -> dir.resolve(each.getKey()).toString())
+                                .toList());
+    }
+
+    // Prevents a package people have installed from being replaced by another build's.
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 3})
+    void refusesAReleaseWithAFilePublishedWithOtherBytes(int which) throws Exception {
+        final String[] call = leftOfTheRelease();
+        final String target = RELEASE.get(which).getValue();
+        artifactory.published.put(target, "bytes of another build");
+
+        assertThat(run(call)).as(said()).isEqualTo(Stop.REFUSED);
+        assertThat(stdout()).as("no list a caller could upload from").isEmpty();
+        assertThat(stderr())
+                .as("the file and the way out are named")
+                .contains(target + " is published already with other bytes")
+                .contains("Re-run failed jobs")
+                .contains("Re-run all jobs");
+    }
+
+    // Prevents a finished release from passing as one that has something to upload.
+    @Test
+    void refusesAReleaseWhoseFilesAreAllPublished() throws Exception {
+        final String[] call = leftOfTheRelease();
+        publish(RELEASE);
+
+        assertThat(run(call)).as(said()).isEqualTo(Stop.REFUSED);
+        assertThat(stdout()).as("nothing is left").isEmpty();
+        assertThat(stderr())
+                .as("why it stopped")
+                .contains("every file of this release is published already");
+    }
+
+    // Prevents an empty published file from being replaced as if it were missing.
+    @Test
+    void refusesAnEmptyPublishedFile() throws Exception {
+        final Path file = Files.writeString(dir.resolve("a.rpm"), "a package");
+        final Path next = Files.writeString(dir.resolve("b.rpm"), "not published");
+        artifactory.published.put(RPMS + "a.rpm", "");
+
+        assertThat(run("left", file.toString(), RPMS, next.toString(), RPMS))
+                .as(said())
+                .isEqualTo(Stop.REFUSED);
+        assertThat(stdout()).as("no list").isEmpty();
+        assertThat(stderr()).as("the file named").contains(RPMS + "a.rpm is published already");
+    }
+
+    // Prevents an outage from reading as "not published", which would replace a published file.
+    @Test
+    void aFileThatStaysUnansweredIsNeverLeft() throws Exception {
+        final String[] call = leftOfTheRelease();
+        artifactory.down = RELEASE.getLast().getValue();
+
+        assertThat(run(call)).as(said()).isEqualTo(Stop.UNANSWERED);
+        assertThat(waited).as("asked again until the attempts ended").hasSize(7);
+        assertThat(stdout()).as("no list, though three are not published").isEmpty();
+        assertThat(stderr())
+                .as("the file and the service's answer")
+                .contains(artifactory.down + " is published stays unknown")
+                .contains("HTTP 503");
+    }
+
+    // Prevents a refused read from reading as "not published", or as an answer about the release.
+    @Test
+    void aRefusedReadIsNoAnswer() throws Exception {
+        final String[] call = leftOfTheRelease();
+        artifactory.failures.add(new IOException("GET x: HTTP 403"));
+
+        assertThat(run(call)).as(said()).isEqualTo(Stop.UNANSWERED);
+        assertThat(waited).as("asking again does not mend it").isEmpty();
+        assertThat(stdout()).as("no list").isEmpty();
+        assertThat(stderr()).as("the service's answer").contains("HTTP 403");
+    }
+
+    // Prevents a release from being finished without a file that was never built, or elsewhere.
+    @Test
+    void refusesAMissingFileAndABadTargetBeforeAskingAnything() throws Exception {
+        final String good = Files.writeString(dir.resolve("a.rpm"), "rpm").toString();
+        final String none = dir.resolve("none.rpm").toString();
+
+        assertThat(run("left", good, RPMS, none, RPMS)).as(said()).isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).as("the file named").contains("no file '" + none);
+        for (final String bad :
+                List.of("porelo-dist-rpm", "porelo-dist-rpm/", "/x/y", "porelo-dist-rpm/../x/")) {
+            assertThat(run("left", good, RPMS, good, bad)).as(bad).isEqualTo(Stop.REFUSED);
+            assertThat(stderr()).as("the target named").contains("'" + bad + "' is no target");
+        }
+        assertThat(artifactory.asked).as("nothing asked").isEmpty();
+        assertThat(stdout()).as("no list").isEmpty();
+    }
+
+    // Prevents one package from replacing another's published bytes, and one nobody can install.
+    @Test
+    void refusesATargetNamedTwiceAndAnEmptyFileBeforeAskingAnything() throws Exception {
+        final String amd64 =
+                Files.writeString(Files.createDirectory(dir.resolve("amd64")).resolve("a.rpm"), "x")
+                        .toString();
+        final String arm64 =
+                Files.writeString(Files.createDirectory(dir.resolve("arm64")).resolve("a.rpm"), "y")
+                        .toString();
+        final String empty = Files.createFile(dir.resolve("empty.rpm")).toString();
+
+        assertThat(run("left", amd64, RPMS, arm64, RPMS)).as(said()).isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).as("the target named").contains("a.rpm is named twice");
+        assertThat(run("left", amd64, RPMS, empty, RPMS)).as(said()).isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).as("the file named").contains("empty.rpm' is empty");
+        assertThat(artifactory.asked).as("nothing asked").isEmpty();
+        assertThat(stdout()).as("no list").isEmpty();
+    }
+
+    // Prevents a release from ending as whole when the list was cut short by a full disk.
+    @Test
+    void aListThatCannotBeWrittenIsNoSuccess() throws Exception {
+        final String file = Files.writeString(dir.resolve("a.rpm"), "rpm").toString();
+        final PrintStream full =
+                new PrintStream(
+                        new java.io.OutputStream() {
+                            @Override
+                            public void write(int b) throws IOException {
+                                throw new IOException("No space left on device");
+                            }
+                        },
+                        true,
+                        StandardCharsets.UTF_8);
+
+        assertThat(runInto(full, "left", file, RPMS)).as(said()).isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).contains("was not written whole");
+    }
+
+    // Prevents a file from being checked against the next file's name when a target is forgotten.
+    @Test
+    void takesFilesOnlyInPairsWithTheirTargets() {
+        for (final String[] wrong :
+                List.of(
+                        new String[] {"artifactory", "left"},
+                        new String[] {"artifactory", "left", "a.rpm"},
+                        new String[] {"artifactory", "left", "a.rpm", RPMS, "b.rpm"})) {
+            final ByteArrayOutputStream said = new ByteArrayOutputStream();
+            final PrintStream stream = new PrintStream(said, true, StandardCharsets.UTF_8);
+            final int code =
+                    Main.run(
+                            wrong,
+                            stream,
+                            stream,
+                            (address, headers) -> {
+                                throw new AssertionError("artifactory reads nothing over Web");
+                            },
+                            Map.of("JF_URL", "https://example.invalid"),
+                            (tree, manifest, lockfile, work) -> lockfile);
+
+            assertThat(code).as(String.join(" ", wrong)).isEqualTo(2);
+            assertThat(said.toString(StandardCharsets.UTF_8))
+                    .as("refused for its form: " + String.join(" ", wrong))
+                    .startsWith("usage: ");
+        }
+    }
+
     private int run(String... args) {
+        return runInto(new PrintStream(out, true, StandardCharsets.UTF_8), args);
+    }
+
+    private int runInto(PrintStream into, String... args) {
         final ArtifactoryCommand.Pause pause =
                 new ArtifactoryCommand.Pause() {
                     @Override
@@ -603,7 +841,7 @@ class ArtifactoryCommandTest {
                 };
         return new ArtifactoryCommand(
                         artifactory,
-                        new PrintStream(out, true, StandardCharsets.UTF_8),
+                        into,
                         new PrintStream(err, true, StandardCharsets.UTF_8),
                         pause)
                 .run(List.of(args));

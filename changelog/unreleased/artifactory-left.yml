@@ -1,0 +1,2 @@
+title: "`porelo-release artifactory left FILE TARGET [FILE TARGET]...` prints which files of a release whose upload broke off are still to be uploaded, asked without a token, so running the failed jobs again finishes the release; it refuses a release with a file published with other bytes, and one whose files are all published."
+type: added

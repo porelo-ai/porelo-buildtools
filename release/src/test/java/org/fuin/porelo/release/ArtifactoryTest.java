@@ -4,22 +4,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.zip.GZIPOutputStream;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 @Tag("integration")
 class ArtifactoryTest {
@@ -121,6 +132,184 @@ class ArtifactoryTest {
                 .contains("Filename: x\n");
         assertThat(open.debianPackages("porelo-dist-deb", "snapshots", "arm64")).isEmpty();
         assertThat(requests).hasSize(2).allSatisfy(asked -> assertThat(asked).endsWith(" null"));
+    }
+
+    // Prevents anything but a 404 from reading as "not published", an empty file above all.
+    @Test
+    void digestsWhatIsPublishedAndTakesA404AloneAsNothing() throws IOException {
+        answer("GET /artifactory/porelo-dist-rpm/releases/a~1.rpm", 200, "abc");
+        answer("GET /artifactory/porelo-dist-rpm/releases/empty.rpm", 200, "");
+        answer("GET /artifactory/porelo-dist-rpm/releases/none.rpm", 204, "");
+        answer("GET /artifactory/porelo-dist-rpm/releases/closed.rpm", 403, "no right");
+        answer("GET /artifactory/porelo-dist-rpm/releases/down.rpm", 503, "overloaded");
+
+        assertThat(artifactory.sha256("porelo-dist-rpm/releases/a~1.rpm"))
+                .as("the SHA-256 of abc")
+                .contains("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assertThat(artifactory.sha256("porelo-dist-rpm/releases/empty.rpm"))
+                .as("an empty file is there, with the SHA-256 of nothing")
+                .contains("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assertThat(artifactory.sha256("porelo-dist-rpm/releases/gone.rpm")).as("a 404").isEmpty();
+        assertThatThrownBy(() -> artifactory.sha256("porelo-dist-rpm/releases/none.rpm"))
+                .as("an answer without a file")
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("HTTP 204");
+        assertThatThrownBy(() -> artifactory.sha256("porelo-dist-rpm/releases/closed.rpm"))
+                .as("a refusal")
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("HTTP 403: no right");
+        assertThatThrownBy(() -> artifactory.sha256("porelo-dist-rpm/releases/down.rpm"))
+                .as("a server error is asked again")
+                .isInstanceOf(Artifactory.Unanswered.class)
+                .hasMessageContaining("HTTP 503: overloaded");
+    }
+
+    // Prevents a body that stalls from hanging the job, and one cut short from reading as other
+    // bytes than the file's.
+    @Test
+    void aFileNotReceivedWholeIsUnanswered() throws IOException {
+        final CountDownLatch end = new CountDownLatch(1);
+        server.createContext(
+                "/artifactory/porelo-dist-rpm/stalls.rpm",
+                exchange -> {
+                    exchange.sendResponseHeaders(200, 10);
+                    exchange.getResponseBody().write(new byte[5]);
+                    exchange.getResponseBody().flush();
+                    try {
+                        end.await();
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                    exchange.close();
+                });
+        server.createContext(
+                "/artifactory/porelo-dist-rpm/cut.rpm",
+                exchange -> {
+                    exchange.sendResponseHeaders(200, 10);
+                    exchange.getResponseBody().write(new byte[5]);
+                    exchange.getResponseBody().flush();
+                    exchange.close();
+                });
+        final Artifactory impatient =
+                new Artifactory.Http(
+                        URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                        "",
+                        Duration.ofSeconds(2));
+
+        try {
+            assertThatThrownBy(() -> artifactory.sha256("porelo-dist-rpm/cut.rpm"))
+                    .as("half a file")
+                    .isInstanceOf(Artifactory.Unanswered.class);
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                    Duration.ofSeconds(30),
+                    () ->
+                            assertThatThrownBy(() -> impatient.sha256("porelo-dist-rpm/stalls.rpm"))
+                                    .as("a body that stalls after its headers")
+                                    .isInstanceOf(Artifactory.Unanswered.class)
+                                    .hasMessageContaining("not read whole within 2 s"));
+        } finally {
+            end.countDown();
+        }
+    }
+
+    // Prevents the publishing token from travelling with a read everybody may make.
+    @Test
+    void leftSendsNoTokenThoughOneIsSet(@TempDir Path dir) throws Exception {
+        final Path same = Files.writeString(dir.resolve("a.rpm"), "same");
+        final Path missing = Files.writeString(dir.resolve("b.rpm"), "missing");
+        final List<String> asked = new CopyOnWriteArrayList<>();
+        final SSLContext trusted = loopbackCertificate(dir);
+        final HttpsServer secure = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        secure.setHttpsConfigurator(new HttpsConfigurator(trusted));
+        secure.createContext(
+                "/",
+                exchange -> {
+                    final String path = exchange.getRequestURI().getRawPath();
+                    asked.add(path + " " + exchange.getRequestHeaders().getFirst("Authorization"));
+                    if (path.endsWith("/a.rpm")) {
+                        exchange.sendResponseHeaders(200, 4);
+                        exchange.getResponseBody().write("same".getBytes(StandardCharsets.UTF_8));
+                    } else {
+                        exchange.sendResponseHeaders(404, -1);
+                    }
+                    exchange.close();
+                });
+        secure.start();
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final ByteArrayOutputStream err = new ByteArrayOutputStream();
+        final SSLContext before = SSLContext.getDefault();
+        final int code;
+        try {
+            // The command takes an https address alone, and its client the default context.
+            SSLContext.setDefault(trusted);
+            code =
+                    run(
+                            new String[] {
+                                "artifactory",
+                                "left",
+                                same.toString(),
+                                "porelo-dist-rpm/releases/",
+                                missing.toString(),
+                                "porelo-dist-rpm/releases/"
+                            },
+                            Map.of(
+                                    "JF_URL",
+                                    "https://127.0.0.1:" + secure.getAddress().getPort(),
+                                    "JF_ACCESS_TOKEN",
+                                    TOKEN),
+                            new PrintStream(out, true, StandardCharsets.UTF_8),
+                            new PrintStream(err, true, StandardCharsets.UTF_8));
+        } finally {
+            SSLContext.setDefault(before);
+            secure.stop(0);
+        }
+
+        assertThat(code).as(err.toString(StandardCharsets.UTF_8)).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8).lines())
+                .as("the one file not published, alone on standard output")
+                .containsExactly(missing.toString());
+        assertThat(asked)
+                .as("each file asked once, with no Authorization header")
+                .containsExactly(
+                        "/artifactory/porelo-dist-rpm/releases/a.rpm null",
+                        "/artifactory/porelo-dist-rpm/releases/b.rpm null");
+    }
+
+    /** A context that serves, and trusts, a certificate made for this run's loopback address. */
+    private static SSLContext loopbackCertificate(Path dir) throws Exception {
+        final char[] password = "changeit".toCharArray();
+        final Path store = dir.resolve("loopback.p12");
+        Tools.run(
+                Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+                "-genkeypair",
+                "-alias",
+                "loopback",
+                "-keyalg",
+                "EC",
+                "-dname",
+                "CN=127.0.0.1",
+                "-ext",
+                "san=ip:127.0.0.1",
+                "-storetype",
+                "PKCS12",
+                "-storepass",
+                "changeit",
+                "-keystore",
+                store.toString());
+        final KeyStore keys = KeyStore.getInstance(store.toFile(), password);
+        final KeyManagerFactory own =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        own.init(keys, password);
+        // A key entry is no trust anchor, so its certificate goes into a store of its own.
+        final KeyStore anchors = KeyStore.getInstance("PKCS12");
+        anchors.load(null, null);
+        anchors.setCertificateEntry("loopback", keys.getCertificate("loopback"));
+        final TrustManagerFactory trust =
+                TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        trust.init(anchors);
+        final SSLContext context = SSLContext.getInstance("TLS");
+        context.init(own.getKeyManagers(), trust.getTrustManagers(), null);
+        return context;
     }
 
     @Test

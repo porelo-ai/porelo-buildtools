@@ -18,22 +18,28 @@ import org.fuin.porelo.pinned.PinnedRetry;
 
 /**
  * The uploads and calls of a Publish job, the one helper every repository takes in place of a copy
- * of {@code artifactory.sh}: {@code put}, {@code api}, {@code ping} and {@code unreleased}.
+ * of {@code artifactory.sh}: {@code put}, {@code api}, {@code ping}, {@code unreleased} and {@code
+ * left}.
  *
  * <p>The token comes from the job's environment into this process and goes only into the {@code
  * Authorization} header of calls to the platform: never on a command line, into a file or into a
- * log; {@code unreleased} alone needs none. What did not answer, or answered a 5xx, is asked again
- * by {@link PinnedRetry}'s pauses and deadline; an upload sends the same bytes each time, so asking
- * again changes nothing twice. Anything else fails at once.
+ * log; {@code unreleased} and {@code left} need none. What did not answer, or answered a 5xx, is
+ * asked again by {@link PinnedRetry}'s pauses and deadline; an upload sends the same bytes each
+ * time, so asking again changes nothing twice. Anything else fails at once.
  */
 final class ArtifactoryCommand {
 
     static final String USAGE =
             "artifactory put FILE REPOSITORY/PATH[/] [KEY=VALUE[;KEY=VALUE...]]"
-                    + " | artifactory api GET|PUT|POST|DELETE|PATCH /PATH | artifactory ping | artifactory unreleased FILE...";
+                    + " | artifactory api GET|PUT|POST|DELETE|PATCH /PATH | artifactory ping | artifactory unreleased FILE..."
+                    + " | artifactory left FILE REPOSITORY/PATH[/] [FILE REPOSITORY/PATH[/]]...";
 
-    /** The call that reads what everybody may, and so needs no token. */
-    static final String UNRELEASED = "unreleased";
+    private static final String UNRELEASED = "unreleased";
+
+    private static final String LEFT = "left";
+
+    /** The calls that read what everybody may, and so need no token. */
+    static final Set<String> TOKENLESS = Set.of(UNRELEASED, LEFT);
 
     private static final Set<String> METHODS = Set.of("GET", "PUT", "POST", "DELETE", "PATCH");
 
@@ -146,6 +152,7 @@ final class ArtifactoryCommand {
                     args.size() == 3 && METHODS.contains(args.get(1)) && isApiPath(args.get(2));
             case "ping" -> args.size() == 1;
             case UNRELEASED -> args.size() > 1;
+            case LEFT -> args.size() > 1 && args.size() % 2 == 1;
             default -> false;
         };
     }
@@ -186,8 +193,9 @@ final class ArtifactoryCommand {
      *
      * @param args arguments that {@link #fits}
      * @return 0 when it was done; {@link Stop#REFUSED} when Artifactory refused it, a file is
-     *     missing or a package is released already; {@link Stop#UNANSWERED} when Artifactory did
-     *     not answer within the rule, or an index stays unread
+     *     missing, a package is released already or a published file has other bytes; {@link
+     *     Stop#UNANSWERED} when Artifactory did not answer within the rule, or an index or a
+     *     published file stays unread
      */
     int run(List<String> args) {
         try {
@@ -195,6 +203,9 @@ final class ArtifactoryCommand {
                 case "put" -> put(args);
                 case UNRELEASED -> {
                     return unreleased(args.subList(1, args.size()));
+                }
+                case LEFT -> {
+                    return left(args.subList(1, args.size()));
                 }
                 case "api" -> {
                     final byte[] body =
@@ -294,19 +305,88 @@ final class ArtifactoryCommand {
         return 0;
     }
 
-    private void put(List<String> args) throws IOException {
-        final Path file = Path.of(args.get(1));
+    /** Prints the files of a release that are not published yet, all of them asked first. */
+    private int left(List<String> pairs) throws Stop, IOException {
+        final List<String> targets = new ArrayList<>();
+        for (int i = 0; i < pairs.size(); i += 2) {
+            if (!isTarget(pairs.get(i + 1))) {
+                throw Stop.refused("'" + pairs.get(i + 1) + "' is no target");
+            }
+            final Path file = Path.of(pairs.get(i));
+            final String target = targetOf(file, pairs.get(i + 1));
+            if (targets.contains(target)) {
+                throw Stop.refused(
+                        target + " is named twice, so one file would replace the other there");
+            }
+            if (Files.size(file) == 0) {
+                throw Stop.refused("'" + file + "' is empty");
+            }
+            targets.add(target);
+        }
+        final List<String> left = new ArrayList<>();
+        int others = 0;
+        for (int i = 0; i < targets.size(); i++) {
+            final String file = pairs.get(2 * i);
+            final String target = targets.get(i);
+            final Optional<String> published = published(target);
+            if (published.isEmpty()) {
+                left.add(file);
+            } else if (Artifactory.Http.digest(Path.of(file), "SHA-256").equals(published.get())) {
+                err.println("  OK    published already with the same bytes: " + target);
+            } else {
+                err.println(
+                        "::error::"
+                                + target
+                                + " is published already with other bytes than "
+                                + file);
+                others++;
+            }
+        }
+        if (others > 0) {
+            throw Stop.refused(
+                    "nothing published is replaced. A release that broke off is finished by"
+                            + " 'Re-run failed jobs' of its own run, which uploads the packages"
+                            + " that run built; 'Re-run all jobs' builds others, with other bytes");
+        }
+        if (left.isEmpty()) {
+            throw Stop.refused("every file of this release is published already");
+        }
+        left.forEach(out::println);
+        // A print stream swallows a full disk, and a list cut short would end as a whole release.
+        if (out.checkError()) {
+            throw new IOException("the list of files still to be uploaded was not written whole");
+        }
+        return 0;
+    }
+
+    /** The SHA-256 of what is published at a target, or empty when nothing is. */
+    private Optional<String> published(String target) throws Stop {
+        try {
+            return retried("GET " + target, () -> artifactory.sha256(target));
+        } catch (IOException ex) {
+            // A 403 says as little about whether the file is there as no answer does.
+            throw Stop.unanswered(
+                    "whether " + target + " is published stays unknown: " + ex.getMessage(), ex);
+        }
+    }
+
+    /** Where a file goes: the target given, with the file's own name after a trailing slash. */
+    private static String targetOf(Path file, String given) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("no file '" + file + "' to upload");
         }
         final String target =
-                args.get(2).endsWith("/")
-                        ? args.get(2) + String.valueOf(file.getFileName())
-                        : args.get(2);
+                given.endsWith("/") ? given + String.valueOf(file.getFileName()) : given;
         if (!isTarget(target) || target.endsWith("/")) {
             throw new IOException(
                     "'" + target + "' is no target: the file's name holds a character it cannot");
         }
+        return target;
+    }
+
+    private void put(List<String> args) throws IOException {
+        final Path file = Path.of(args.get(1));
+        final String target = targetOf(file, args.get(2));
         final String properties = args.size() == 4 ? args.get(3) : "";
         retried(
                 "PUT " + target,

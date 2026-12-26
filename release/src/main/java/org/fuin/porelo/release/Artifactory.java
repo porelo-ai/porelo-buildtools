@@ -10,13 +10,19 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -103,6 +109,17 @@ public interface Artifactory {
     void upload(String target, java.nio.file.Path file, String properties) throws IOException;
 
     /**
+     * What a published file holds, read whole: the digest is taken from the bytes received, never
+     * from what Artifactory says of them.
+     *
+     * @param target the repository's key and the path in it, joined by {@code /}
+     * @return the SHA-256 in lower-case hex, or empty when Artifactory answered 404
+     * @throws Unanswered when Artifactory did not answer, broke off or answered a 5xx
+     * @throws IOException when it answered anything else but a 200
+     */
+    Optional<String> sha256(String target) throws IOException;
+
+    /**
      * A call to the REST interface.
      *
      * @param method the HTTP method
@@ -169,9 +186,14 @@ public interface Artifactory {
         /** How much of a refusal's body is said. */
         private static final int SAID_LIMIT = 300;
 
+        /** How long an attempt may take: a few hundred megabytes take longer than a call. */
+        private static final Duration ATTEMPT = Duration.ofMinutes(10);
+
         private final String root;
 
         private final String token;
+
+        private final Duration attempt;
 
         private final HttpClient client =
                 HttpClient.newBuilder()
@@ -182,11 +204,17 @@ public interface Artifactory {
         private final ObjectMapper json = new ObjectMapper();
 
         private Http(URI base, String token) {
+            this(base, token, ATTEMPT);
+        }
+
+        /** With a limit per attempt of its own, so a test need not wait for the real one. */
+        Http(URI base, String token, Duration attempt) {
             final String text = base.toString();
             this.root =
                     (text.endsWith("/") ? text.substring(0, text.length() - 1) : text)
                             + "/artifactory";
             this.token = token;
+            this.attempt = attempt;
         }
 
         @Override
@@ -268,14 +296,8 @@ public interface Artifactory {
         @Override
         public void upload(String target, java.nio.file.Path file, String properties)
                 throws IOException {
-            final String slash = target.substring(0, target.indexOf('/') + 1);
             final URI address =
-                    URI.create(
-                            root
-                                    + "/"
-                                    + slash
-                                    + encode(target.substring(slash.length()))
-                                    + (properties.isEmpty() ? "" : ";" + properties));
+                    URI.create(addressOf(target) + (properties.isEmpty() ? "" : ";" + properties));
             final long size = java.nio.file.Files.size(file);
             final HttpRequest.Builder request =
                     HttpRequest.newBuilder(address)
@@ -298,6 +320,54 @@ public interface Artifactory {
         }
 
         @Override
+        public Optional<String> sha256(String target) throws IOException {
+            final URI address = URI.create(addressOf(target));
+            final HttpRequest.Builder request = HttpRequest.newBuilder(address).GET();
+            authorize(request);
+            // Sent asynchronously, since a request's own timeout ends with the answer's headers and
+            // a body that stalls would hang the job.
+            final CompletableFuture<HttpResponse<byte[]>> sending =
+                    client.sendAsync(request.build(), Http::digestOrWords);
+            final HttpResponse<byte[]> response;
+            try {
+                response = sending.get(attempt.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                sending.cancel(true);
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted: GET " + address, ex);
+            } catch (TimeoutException ex) {
+                sending.cancel(true);
+                throw new Unanswered(
+                        "GET " + address + ": not read whole within " + attempt.toSeconds() + " s",
+                        ex);
+            } catch (ExecutionException ex) {
+                throw failed(
+                        "GET",
+                        address,
+                        ex.getCause() instanceof IOException cause ? cause : new IOException(ex));
+            }
+            final Optional<byte[]> digest = answered("GET", address, response);
+            if (digest.isPresent() && response.statusCode() != 200) {
+                throw new IOException(
+                        "GET " + address + ": HTTP " + response.statusCode() + ", not the file");
+            }
+            return digest.map(HexFormat.of()::formatHex);
+        }
+
+        /** A file's digest as it streams by, for a 200; else the service's words. */
+        private static HttpResponse.BodySubscriber<byte[]> digestOrWords(
+                HttpResponse.ResponseInfo info) {
+            if (info.statusCode() != 200) {
+                return HttpResponse.BodySubscribers.ofByteArray();
+            }
+            final MessageDigest digest = digestOf("SHA-256");
+            return HttpResponse.BodySubscribers.mapping(
+                    HttpResponse.BodySubscribers.ofByteArrayConsumer(
+                            part -> part.ifPresent(digest::update)),
+                    read -> digest.digest());
+        }
+
+        @Override
         public byte[] call(String method, String path) throws IOException {
             final URI address = URI.create(root + path);
             // A path that leaves /artifactory would take the token with it.
@@ -308,20 +378,24 @@ public interface Artifactory {
             return required(method, address);
         }
 
-        private static String digest(java.nio.file.Path file, String algorithm) throws IOException {
-            final java.security.MessageDigest digest;
+        private static MessageDigest digestOf(String algorithm) {
             try {
-                digest = java.security.MessageDigest.getInstance(algorithm);
+                return MessageDigest.getInstance(algorithm);
             } catch (java.security.NoSuchAlgorithmException ex) {
                 throw new IllegalStateException("every Java has " + algorithm, ex);
             }
+        }
+
+        /** A local file's digest in lower-case hex, the file streamed. */
+        static String digest(java.nio.file.Path file, String algorithm) throws IOException {
+            final MessageDigest digest = digestOf(algorithm);
             try (java.io.InputStream in = java.nio.file.Files.newInputStream(file)) {
                 final byte[] buffer = new byte[64 * 1024];
                 for (int read = in.read(buffer); read >= 0; read = in.read(buffer)) {
                     digest.update(buffer, 0, read);
                 }
             }
-            return java.util.HexFormat.of().formatHex(digest.digest());
+            return HexFormat.of().formatHex(digest.digest());
         }
 
         @Override
@@ -374,6 +448,12 @@ public interface Artifactory {
             }
         }
 
+        /** The address of a target, its repository's key as it is and its path encoded. */
+        private String addressOf(String target) {
+            final int slash = target.indexOf('/') + 1;
+            return root + "/" + target.substring(0, slash) + encode(target.substring(slash));
+        }
+
         private URI storage(String repository, String path) {
             return URI.create(
                     root
@@ -424,11 +504,8 @@ public interface Artifactory {
 
         private Optional<byte[]> sent(String method, URI address, HttpRequest.Builder request)
                 throws IOException {
-            // An upload of a few hundred megabytes takes longer than a call.
-            request.timeout(Duration.ofMinutes(10));
-            if (!token.isEmpty()) {
-                request.header("Authorization", "Bearer " + token);
-            }
+            request.timeout(attempt);
+            authorize(request);
             final HttpResponse<byte[]> response;
             try {
                 response = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
@@ -436,11 +513,25 @@ public interface Artifactory {
                 Thread.currentThread().interrupt();
                 throw new IOException("interrupted: " + method + " " + address, ex);
             } catch (IOException ex) {
-                final String why = method + " " + address + ": " + Web.reason(ex);
-                throw Web.mayAnswerNextTime(ex)
-                        ? new Unanswered(why, ex)
-                        : new IOException(why, ex);
+                throw failed(method, address, ex);
             }
+            return answered(method, address, response);
+        }
+
+        private void authorize(HttpRequest.Builder request) {
+            if (!token.isEmpty()) {
+                request.header("Authorization", "Bearer " + token);
+            }
+        }
+
+        /** What a request that got no whole answer ends as. */
+        private static IOException failed(String method, URI address, IOException ex) {
+            final String why = method + " " + address + ": " + Web.reason(ex);
+            return Web.mayAnswerNextTime(ex) ? new Unanswered(why, ex) : new IOException(why, ex);
+        }
+
+        private Optional<byte[]> answered(String method, URI address, HttpResponse<byte[]> response)
+                throws IOException {
             final int status = response.statusCode();
             // Empty, which every call that must change something turns into a failure.
             if (status == 404) {

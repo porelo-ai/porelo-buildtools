@@ -746,6 +746,11 @@ class PruneSnapshotsTest {
         }
 
         @Override
+        public Optional<String> sha256(String target) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<String> rpmPrimary(String repository, String folder) {
             if (indexesGoneAfterDelete && deletedAny) {
                 return Optional.empty();

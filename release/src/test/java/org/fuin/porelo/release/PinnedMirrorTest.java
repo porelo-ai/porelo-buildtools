@@ -94,6 +94,11 @@ class PinnedMirrorTest {
         }
 
         @Override
+        public Optional<String> sha256(String target) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<String> rpmPrimary(String repository, String folder) {
             throw new UnsupportedOperationException();
         }

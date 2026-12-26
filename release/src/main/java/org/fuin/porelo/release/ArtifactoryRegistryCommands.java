@@ -112,8 +112,8 @@ final class ArtifactoryRegistryCommands {
         if (!ArtifactoryCommand.fits(rest)) {
             return Usage.print(call.err(), ArtifactoryCommand.USAGE);
         }
-        if (rest.getFirst().equals(ArtifactoryCommand.UNRELEASED)) {
-            // Asked without the token, even where one is in reach: everybody may read the index.
+        if (ArtifactoryCommand.TOKENLESS.contains(rest.getFirst())) {
+            // Asked without the token, even where one is in reach: everybody may read these.
             final String url = platformOf("artifactory", call.env(), call.err());
             if (url == null) {
                 return Stop.UNANSWERED;

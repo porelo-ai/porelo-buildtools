@@ -38,6 +38,36 @@ for a package marked `all`.
 - **No index:** arm64's index comes with the first arm64 release, so a 404 means that nothing of it is released.
   amd64's index is always there and read in every call: a missing or an empty one is a fault, never "not released".
 
+### `artifactory left FILE REPOSITORY/PATH[/] [FILE REPOSITORY/PATH[/]]...`
+
+The one rule for finishing a release whose upload broke off. It reads each target whole, compares the SHA-256 of the
+bytes it received with the file's, and never uploads.
+
+| Published | Answer |
+|---|---|
+| none, or some with the same bytes | 0, the files not published yet on standard output, as given and in that order, one a line |
+| a file with other bytes, an empty one included | 1, each such file named |
+| every file, with the same bytes | 1, there is nothing to upload |
+| a file that stays unread | 2, never taken as "not published" |
+
+- **Targets:** as for `artifactory put`, without properties. A missing or empty file, a link, a bad target and a target
+  named twice are refused with 1 before any call; a file without a target is a wrong call and answers 2.
+- **No token:** it needs `JF_URL` alone and sends no token, even where one is set.
+- **Not published:** a 404 alone. Any other answer but a 200 leaves the file unread.
+- **Standard output:** every file is asked before the first line is printed, so a refusal prints no list. Everything
+  else goes to standard error.
+- **Time:** an attempt may take 10 minutes, the whole file included, as an upload may.
+- **With `unreleased`:** `left` reads no index. When it prints every file, the version is new, and `unreleased` still
+  says whether an index lists it. When it prints fewer, the release is being finished, and `unreleased` would refuse it.
+
+The packages have the same bytes only when they are the first run's:
+
+- **"Re-run failed jobs"** keeps them, when one job builds the packages and another uploads them. A job that does both
+  builds others on a rerun and is refused.
+- **"Re-run all jobs"** builds others, so the release is refused. A later "Re-run failed jobs" may then take the rebuilt
+  packages and be refused too.
+- **The way ends** when GitHub drops the run's artifacts or no longer allows the rerun.
+
 ## The token
 
 - `JF_URL` is the platform's https address, without `/artifactory`.
@@ -58,5 +88,5 @@ for a package marked `all`.
 | Code | When |
 |---|---|
 | 0 | done |
-| 1 | Artifactory refused, a file is missing or no package, or a package is released already |
-| 2 | unanswered within the rule, a releases index that stays unread, stopped from outside, or `JF_URL` or `JF_ACCESS_TOKEN` is missing or not of its form |
+| 1 | Artifactory refused, a file is missing or no package, or a package is released already; for `left`, a published file has other bytes or every file is published |
+| 2 | unanswered within the rule, a releases index or, for `left`, a published file that stays unread, a call out of its form, stopped from outside, or `JF_URL` or `JF_ACCESS_TOKEN` is missing or not of its form |

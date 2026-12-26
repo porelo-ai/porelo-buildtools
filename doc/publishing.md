@@ -40,6 +40,8 @@ You want to upload a file, call the REST interface, or check the token:
   answer.
 - `artifactory ping` fails unless Artifactory answers `OK` with the token.
 - `artifactory unreleased FILE...` fails when one of the `.deb` files is released already.
+- `artifactory left FILE REPOSITORY/PATH[/] [FILE REPOSITORY/PATH[/]]...` prints the files of a release that are still
+  to be uploaded.
 
 ## Refuse a version that is released already
 
@@ -54,3 +56,34 @@ in one call, in a step of its own before the token is in reach; it needs `JF_URL
       java -cp "$(cat "$RUNNER_TEMP/tools-cp.txt")" org.fuin.porelo.release.Main \
           artifactory unreleased target/porelo-x_1.0.0_amd64.deb target/porelo-x_1.0.0_arm64.deb
 ```
+
+## Finish a release whose upload broke off
+
+You want to finish a release when its upload stopped halfway. Name every file of the release in one call, each with the
+target `artifactory put` takes for it. It needs `JF_URL` alone:
+
+```yaml
+- name: What is still to be uploaded
+  env:
+      JF_URL: ${{ vars.JF_URL }}
+  run: |
+      java -cp "$(cat "$RUNNER_TEMP/tools-cp.txt")" org.fuin.porelo.release.Main artifactory left \
+          target/porelo-x_1.0.0_amd64.deb porelo-dist-deb/pool/main/p/porelo-x/ \
+          target/porelo-x_1.0.0_arm64.deb porelo-dist-deb/pool/main/p/porelo-x/ >"$RUNNER_TEMP/left.txt"
+```
+
+With the first package published, `left.txt` holds the other one:
+
+```
+target/porelo-x_1.0.0_arm64.deb
+```
+
+1. Build the packages in one job, keep them as artifacts, and upload them in another job.
+2. When the upload broke off, choose "Re-run failed jobs" on the run's page. Only this keeps the packages the first run
+   built.
+3. Do not choose "Re-run all jobs": it builds other packages, and the release is refused.
+
+A rerun after a broken upload is refused by `artifactory unreleased`. So ask `left` first, and `unreleased` only when
+`left` printed every file.
+
+This way ends when GitHub drops the run's artifacts or no longer allows the rerun.
