@@ -34,7 +34,8 @@ import org.jspecify.annotations.Nullable;
  * <p>So is every file of {@code .github/actions/porelo-fetch}, the shared scripts and lists for
  * fetching, which a repository copies whole and unchanged from porelo-buildtools, since their steps
  * run before there is Java. A repository that holds the folder has it compared even when the call
- * does not name it: no file missing, none changed, none added, none a link.
+ * does not name it: no file missing, none changed, none added, none a link. While the copies move,
+ * the whole second state is taken too, by {@link SharedOther}, and named.
  *
  * <p>So are a repository's copies of the job that moves its pinned distribution packages, by {@link
  * SharedPackages}, even when the call does not name them.
@@ -227,8 +228,23 @@ final class CheckShared {
         final List<String> fine = new ArrayList<>();
         // Per skills directory, the skills the tables of its repository's rules name.
         final Map<Path, java.util.Set<String>> named = new LinkedHashMap<>();
+        // Per shared folder a file lies in, whether it is the whole second state.
+        final Map<Path, Boolean> other = new LinkedHashMap<>();
         for (final Path file : all) {
             final String whole = wholeOf(file);
+            if (whole != null && whole.startsWith(SHARED_FETCH)) {
+                final Path folder = fetchOf(file, whole.substring(SHARED_FETCH.length()));
+                final Boolean known = other.get(folder);
+                final boolean second = known == null ? SharedOther.holdsFetch(folder) : known;
+                if (second) {
+                    if (known == null) {
+                        fine.add(SharedOther.line(folder, FETCH));
+                    }
+                    other.put(folder, true);
+                    continue;
+                }
+                other.put(folder, false);
+            }
             if (whole != null && Files.isSymbolicLink(file)) {
                 faults.add(
                         file
@@ -348,6 +364,15 @@ final class CheckShared {
             }
         }
         return null;
+    }
+
+    /** The shared folder a file lies in, by the file's name in it. */
+    private static Path fetchOf(Path file, String shared) {
+        Path folder = file.toAbsolutePath().normalize();
+        for (int up = Path.of(shared).getNameCount(); up > 0; up--) {
+            folder = java.util.Objects.requireNonNull(folder.getParent(), "a file of the folder");
+        }
+        return folder;
     }
 
     /** Adds the shared files a folder must hold, and a fault for all else it holds. */

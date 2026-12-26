@@ -109,7 +109,8 @@ public final class Main {
                        jdk      [--into <dir>] [--github] [--cache <dir>] | --print-sha256 -
                                 installs the GraalVM the CI snapshots pin, checked against its
                                 digest, into <dir> (default: a directory under RUNNER_TEMP): the
-                                tar.gz on Linux x64, the zip of the same release on Windows x64.
+                                tar.gz on Linux x64 and arm64 and on macOS arm64, the zip of the
+                                same release on Windows x64.
                                 --github makes it JAVA_HOME and puts it on the PATH for every
                                 later step of the job. --cache keeps the checked archive there as
                                 <sha256>.tar.gz or <sha256>.zip and takes it from there, checked

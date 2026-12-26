@@ -53,6 +53,8 @@ final class SnapshotRecipe {
      * @param graalvmArm64Sha256 that archive's digest
      * @param graalvmWindowsUrl where the same release's Windows x64 zip is downloaded
      * @param graalvmWindowsSha256 that zip's digest
+     * @param graalvmMacosArm64Url where the same release's archive for Apple silicon is downloaded
+     * @param graalvmMacosArm64Sha256 that archive's digest
      * @param images the base images, pulled once here rather than per run
      * @param registry the image the machine's pull-through cache of {@code docker.io} runs
      */
@@ -64,6 +66,8 @@ final class SnapshotRecipe {
             String graalvmArm64Sha256,
             String graalvmWindowsUrl,
             String graalvmWindowsSha256,
+            String graalvmMacosArm64Url,
+            String graalvmMacosArm64Sha256,
             List<Image> images,
             Image registry) {
 
@@ -104,6 +108,8 @@ final class SnapshotRecipe {
             final String arm64Sha256 = digest(values, "graalvm.linux-arm64.sha256");
             final String windowsUrl = address(values, "graalvm.windows.url");
             final String windowsSha256 = digest(values, "graalvm.windows.sha256");
+            final String macosArm64Url = address(values, "graalvm.macos-arm64.url");
+            final String macosArm64Sha256 = digest(values, "graalvm.macos-arm64.sha256");
             final List<Image> images = new java.util.ArrayList<>();
             for (final String image : List.of("ubuntu", "alpine")) {
                 images.add(
@@ -119,6 +125,8 @@ final class SnapshotRecipe {
                     arm64Sha256,
                     windowsUrl,
                     windowsSha256,
+                    macosArm64Url,
+                    macosArm64Sha256,
                     List.copyOf(images),
                     new Image(
                             value(values, "image.registry"),

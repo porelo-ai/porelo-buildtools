@@ -18,7 +18,7 @@ class RepositoryPinsTest {
         assertThat(Pin.of(machines, "graalvm").pinned()).matches("\\d+(\\.\\d+)+");
         assertThat(Pin.of(machines, "graalvm").url()).isEqualTo("machines.graalvm.url");
         assertThat(Pin.of(machines, "graalvm").also())
-                .as("the arm64 archive and the Windows zip move with the x86-64 one")
+                .as("every other system's archive moves with the x86-64 one")
                 .extracting(Pin.Also::key, Pin.Also::sha256, Pin.Also::url)
                 .containsExactly(
                         org.assertj.core.groups.Tuple.tuple(
@@ -28,7 +28,11 @@ class RepositoryPinsTest {
                         org.assertj.core.groups.Tuple.tuple(
                                 "windows",
                                 "machines.graalvm.windows.sha256",
-                                "machines.graalvm.windows.url"));
+                                "machines.graalvm.windows.url"),
+                        org.assertj.core.groups.Tuple.tuple(
+                                "macos-arm64",
+                                "machines.graalvm.macos-arm64.sha256",
+                                "machines.graalvm.macos-arm64.url"));
         assertThat(Pin.of(machines, "graalvm").floor())
                 .as("no GraalVM open to the Base64 decoder overflow of 25.1 to 25.5 is pinned")
                 .isEqualTo("25.6");

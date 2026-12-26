@@ -48,17 +48,19 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
 - **Elsewhere:** on another forge it does not run; that forge ages its caches out by its own rule.
 - **Failures:** a deletion that fails is a warning and the Build stays green.
 
-## The GraalVM on Linux and Windows
+## The GraalVM on Linux, Windows and macOS
 
 ### What `porelo-machines jdk` installs
 
 - **The archive pinned for the system it runs on:** the tar.gz on Linux x86-64 and another on Linux arm64, the zip of
-  the same release on Windows x86-64, each checked against its own digest before anything is unpacked.
-- **Any other system or architecture** is refused.
+  the same release on Windows x86-64, its tar.gz on macOS arm64 (Apple silicon), each checked against its own digest
+  before anything is unpacked.
+- **Any other system or architecture** is refused, a Mac with an Intel processor too.
+- **On macOS** the archive is a bundle, and the JDK's home is `Contents/Home` in it.
 - **On Windows** the zip is unpacked by the command itself, and an entry that would land outside the JDK's directory is
   refused.
 - **`--github`** sets `JAVA_HOME` and `GRAALVM_HOME` and puts its `bin` first on the `PATH` for the job's later steps,
-  on either system.
+  on every system.
 - **What it prints:** one line, `GraalVM <version> in <directory>, from <source>, checked against <sha256>`, where the
   source is the pinned address, the mirror's or the cached archive, with
   `; JAVA_HOME and PATH set for the rest of the job` after it under `--github`.
@@ -66,7 +68,8 @@ porelo-buildtools' own Build keeps one entry of each cache, the newest under its
 
 ### One pin for every build of a release
 
-`porelo.release.pin.graalvm.also` names `linux-arm64 windows`, and `also.<build>.digest`, `.sha256` and `.url` say where
+`porelo.release.pin.graalvm.also` names `linux-arm64 windows macos-arm64`, and `also.<build>.digest`, `.sha256` and
+`.url` say where
 each one's digest is read and which properties it is written to. The pin's update reads every build of the release
 before it writes anything, so a release that lacks one moves none.
 
@@ -180,7 +183,7 @@ one rule holds both to the same base, the same 10 min, `PinnedRetry.FIRST_SOURCE
 ### How the mirror is filled
 
 `porelo-release pinned-mirror [<root>]`, run in a porelo-buildtools checkout, reads every file the checkout pins: the
-GraalVM for Linux on both processors and for Windows from `machines/pom.xml`, both shfmt files from `.github/actions/pinned-jdk/action.yml`, and the
+GraalVM for Linux on both processors, for Windows and for macOS from `machines/pom.xml`, both shfmt files from `.github/actions/pinned-jdk/action.yml`, and the
 musl toolchain and its zlib from the musl installer, and every image `machines/pom.xml` pins as `machines.image.*`
 with its `.digest`; then every pin `downloads.yml` names. For each file:
 

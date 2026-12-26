@@ -55,11 +55,12 @@ import org.jspecify.annotations.Nullable;
  * brings it back. A cached archive is hashed again before it is used; one that does not match is
  * deleted and fetched anew, never unpacked.
  *
- * <p><strong>Linux on x86-64 and arm64, Windows on x86-64 alone.</strong> The running system picks
- * the archive: the tar.gz of its processor on Linux, unpacked by {@code tar}, and the zip of the
- * same release on Windows, unpacked by {@link ArchiveUnpacker}, where an entry that would land
- * outside the JDK's directory is refused. Any other system or architecture is refused rather than
- * handed a JDK it cannot run.
+ * <p><strong>Linux on x86-64 and arm64, Windows on x86-64, macOS on arm64.</strong> The running
+ * system picks the archive: the tar.gz of its processor on Linux and macOS, unpacked by {@code
+ * tar}, and the zip of the same release on Windows, unpacked by {@link ArchiveUnpacker}, where an
+ * entry that would land outside the JDK's directory is refused. On macOS the JDK lies in {@code
+ * Contents/Home} of what was unpacked, and that is the home told. Any other system or architecture
+ * is refused rather than handed a JDK it cannot run.
  *
  * <p><strong>With the job's token, to github.com alone.</strong> On GitHub, a download from {@code
  * https://github.com} goes with the job's token, so GitHub counts it against the job's own limit
@@ -173,7 +174,10 @@ final class PinnedJdk {
         LINUX_ARM64(".tar.gz", List.of("java", "native-image")),
 
         /** Windows on x86-64: the zip of the same release. */
-        WINDOWS_X64(".zip", List.of("java.exe", "native-image.cmd"));
+        WINDOWS_X64(".zip", List.of("java.exe", "native-image.cmd")),
+
+        /** macOS on Apple silicon: the tar.gz of the same release, a bundle around the JDK. */
+        MACOS_ARM64(".tar.gz", List.of("java", "native-image"));
 
         private final String suffix;
 
@@ -213,13 +217,21 @@ final class PinnedJdk {
             if (x64 && os.startsWith("Windows")) {
                 return WINDOWS_X64;
             }
+            if ("aarch64".equals(arch) && "Mac OS X".equals(os)) {
+                return MACOS_ARM64;
+            }
             throw new IOException(
                     "no GraalVM is pinned for "
                             + os
                             + " on "
                             + arch
-                            + "; there is one for Linux on x86-64 and arm64, and for Windows on"
-                            + " x86-64");
+                            + "; there is one for Linux on x86-64 and arm64, for Windows on x86-64,"
+                            + " and for macOS on arm64 (Apple silicon)");
+        }
+
+        /** Where the JDK lies in what was unpacked. */
+        Path home(Path unpacked) {
+            return this == MACOS_ARM64 ? unpacked.resolve("Contents").resolve("Home") : unpacked;
         }
 
         String url(SnapshotRecipe.Contents contents) {
@@ -227,6 +239,7 @@ final class PinnedJdk {
                 case LINUX_X64 -> contents.graalvmUrl();
                 case LINUX_ARM64 -> contents.graalvmArm64Url();
                 case WINDOWS_X64 -> contents.graalvmWindowsUrl();
+                case MACOS_ARM64 -> contents.graalvmMacosArm64Url();
             };
         }
 
@@ -235,6 +248,7 @@ final class PinnedJdk {
                 case LINUX_X64 -> contents.graalvmSha256();
                 case LINUX_ARM64 -> contents.graalvmArm64Sha256();
                 case WINDOWS_X64 -> contents.graalvmWindowsSha256();
+                case MACOS_ARM64 -> contents.graalvmMacosArm64Sha256();
             };
         }
     }
@@ -480,8 +494,9 @@ final class PinnedJdk {
 
     // Windows keeps no executable bit, so there a tool is a regular file.
     private static Installed checked(
-            SnapshotRecipe.Contents contents, Platform platform, Path home, String source)
+            SnapshotRecipe.Contents contents, Platform platform, Path unpacked, String source)
             throws IOException {
+        final Path home = platform.home(unpacked);
         for (final String tool : platform.tools) {
             final Path file = home.resolve("bin").resolve(tool);
             if (!Files.isRegularFile(file)

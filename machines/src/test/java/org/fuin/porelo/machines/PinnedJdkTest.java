@@ -36,6 +36,9 @@ class PinnedJdkTest {
     private static final String WINDOWS_URL =
             "https://github.example/graalvm-community-jdk_windows-x64_bin.zip";
 
+    private static final String MACOS_URL =
+            "https://github.example/graalvm-community-jdk_macos-aarch64_bin.tar.gz";
+
     private static final String URL =
             "https://github.example/graalvm-community-jdk_linux-x64_bin.tar.gz";
 
@@ -186,6 +189,8 @@ class PinnedJdkTest {
                 .isEqualTo(PinnedJdk.Platform.LINUX_ARM64);
         assertThat(PinnedJdk.Platform.of("Windows Server 2025", "amd64"))
                 .isEqualTo(PinnedJdk.Platform.WINDOWS_X64);
+        assertThat(PinnedJdk.Platform.of("Mac OS X", "aarch64"))
+                .isEqualTo(PinnedJdk.Platform.MACOS_ARM64);
         for (final String[] other :
                 new String[][] {
                     {"Linux", "riscv64"}, {"Mac OS X", "x86_64"}, {"Windows 11", "aarch64"}
@@ -193,8 +198,55 @@ class PinnedJdkTest {
             assertThatThrownBy(() -> PinnedJdk.Platform.of(other[0], other[1]))
                     .as("%s on %s gets no JDK it cannot run", other[0], other[1])
                     .isInstanceOf(IOException.class)
-                    .hasMessageContaining("no GraalVM is pinned for");
+                    .hasMessageContaining("no GraalVM is pinned for")
+                    .hasMessageContaining("for macOS on arm64");
         }
+    }
+
+    // Prevents a job on a Mac from getting a JAVA_HOME without bin/java: the archive is a bundle
+    // around the JDK.
+    @Tag("integration")
+    @Test
+    void installsTheMacsArchiveByItsOwnDigestAndTellsTheHomeInsideItsBundle() throws IOException {
+        final byte[] archive = archiveIn("Contents/Home/bin", "java", "native-image");
+        final java.util.List<URI> asked = new java.util.ArrayList<>();
+        final Path env = dir.resolve("env");
+        final Path path = dir.resolve("path");
+
+        final PinnedJdk.Installed installed =
+                PinnedJdk.install(
+                        macos(sha256(archive)),
+                        PinnedJdk.Platform.MACOS_ARM64,
+                        dir.resolve("jdk"),
+                        (address, into) -> {
+                            asked.add(address);
+                            into.write(archive);
+                        },
+                        null,
+                        time -> {},
+                        line -> {});
+        PinnedJdk.exportTo(installed, env, path);
+
+        final Path home = dir.resolve("jdk/Contents/Home");
+        final byte[] flat = archive("java", "native-image");
+        assertThat(asked).containsExactly(URI.create(MACOS_URL));
+        assertThat(installed.home()).isEqualTo(home);
+        assertThat(home.resolve("bin/java")).isExecutable();
+        assertThat(env).hasContent("JAVA_HOME=" + home + "\nGRAALVM_HOME=" + home + "\n");
+        assertThat(path).hasContent(home.resolve("bin") + "\n");
+        assertThatThrownBy(
+                        () ->
+                                PinnedJdk.install(
+                                        macos(sha256(flat)),
+                                        PinnedJdk.Platform.MACOS_ARM64,
+                                        dir.resolve("flat"),
+                                        (address, into) -> into.write(flat),
+                                        null,
+                                        time -> {},
+                                        line -> {}))
+                .as("an archive without the bundle holds no JDK where a Mac's lies")
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("unpacked to no bin/java");
     }
 
     // Prevents an arm64 runner from getting the x86-64 archive, or its own one unchecked.
@@ -825,9 +877,12 @@ class PinnedJdkTest {
         assertThat(printed.toString(StandardCharsets.UTF_8)).isEqualTo(digestHere() + "\n");
     }
 
-    /** The digest pinned for the Linux processor this test runs on. */
+    /** The digest pinned for the system this test runs on. */
     private static String digestHere() {
         final SnapshotRecipe.Contents pinned = SnapshotRecipe.Contents.pinned();
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            return pinned.graalvmMacosArm64Sha256();
+        }
         return System.getProperty("os.arch").equals("aarch64")
                 ? pinned.graalvmArm64Sha256()
                 : pinned.graalvmSha256();
@@ -985,15 +1040,21 @@ class PinnedJdkTest {
 
     // The Windows zip pinned with one digest, the Linux archive with another.
     private static SnapshotRecipe.Contents windows(String windows, String linux) {
-        return each(linux, "a".repeat(64), windows);
+        return each(linux, "a".repeat(64), windows, "a".repeat(64));
     }
 
     // The arm64 archive pinned with one digest, the others with another.
     private static SnapshotRecipe.Contents arm64(String arm64) {
-        return each("a".repeat(64), arm64, "a".repeat(64));
+        return each("a".repeat(64), arm64, "a".repeat(64), "a".repeat(64));
     }
 
-    private static SnapshotRecipe.Contents each(String linux, String arm64, String windows) {
+    // The Mac's archive pinned with one digest, the others with another.
+    private static SnapshotRecipe.Contents macos(String macos) {
+        return each("a".repeat(64), "a".repeat(64), "a".repeat(64), macos);
+    }
+
+    private static SnapshotRecipe.Contents each(
+            String linux, String arm64, String windows, String macos) {
         final Map<String, String> values = new java.util.HashMap<>();
         for (final String key :
                 new String[] {
@@ -1001,6 +1062,7 @@ class PinnedJdkTest {
                     "graalvm.url",
                     "graalvm.linux-arm64.url",
                     "graalvm.windows.url",
+                    "graalvm.macos-arm64.url",
                     "image.ubuntu",
                     "image.ubuntu.digest",
                     "image.alpine",
@@ -1013,6 +1075,7 @@ class PinnedJdkTest {
         values.put("graalvm.sha256", linux);
         values.put("graalvm.linux-arm64.sha256", arm64);
         values.put("graalvm.windows.sha256", windows);
+        values.put("graalvm.macos-arm64.sha256", macos);
         return SnapshotRecipe.Contents.of(values::get);
     }
 
@@ -1022,6 +1085,7 @@ class PinnedJdkTest {
             case "graalvm.url" -> URL;
             case "graalvm.linux-arm64.url" -> ARM64_URL;
             case "graalvm.windows.url" -> WINDOWS_URL;
+            case "graalvm.macos-arm64.url" -> MACOS_URL;
             case "image.ubuntu" -> "docker.io/library/ubuntu:24.04";
             case "image.ubuntu.digest" -> "sha256:" + "c".repeat(64);
             case "image.alpine" -> "docker.io/library/alpine:3.20";
@@ -1049,6 +1113,10 @@ class PinnedJdkTest {
                                 WINDOWS_URL,
                                 "graalvm.windows.sha256",
                                 sha256,
+                                "graalvm.macos-arm64.url",
+                                MACOS_URL,
+                                "graalvm.macos-arm64.sha256",
+                                sha256,
                                 "image.ubuntu",
                                 "docker.io/library/ubuntu:24.04",
                                 "image.ubuntu.digest",
@@ -1066,8 +1134,13 @@ class PinnedJdkTest {
 
     /** A tarball shaped like GraalVM's: one top directory, the tools under bin/. */
     private byte[] archive(String... tools) throws IOException {
+        return archiveIn("bin", tools);
+    }
+
+    private byte[] archiveIn(String folder, String... tools) throws IOException {
         final Path source = dir.resolve("source");
-        final Path bin = Files.createDirectories(source.resolve("graalvm-community/bin"));
+        final Path bin =
+                Files.createDirectories(source.resolve("graalvm-community").resolve(folder));
         for (final String tool : tools) {
             Files.writeString(bin.resolve(tool), "#!/bin/sh\n", StandardCharsets.UTF_8);
             Files.setPosixFilePermissions(

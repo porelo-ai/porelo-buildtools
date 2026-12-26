@@ -32,6 +32,7 @@ class RepositoryPinnedMirrorTest {
                         "GraalVM for Linux",
                         "GraalVM for Linux on arm64",
                         "GraalVM for Windows",
+                        "GraalVM for macOS on arm64",
                         "shfmt",
                         "shfmt for arm64",
                         "the musl toolchain",
@@ -47,14 +48,18 @@ class RepositoryPinnedMirrorTest {
                 .isEqualTo(URI.create(machines.required("machines.graalvm.windows.url")));
         assertThat(pins.get(2).sha256())
                 .isEqualTo(machines.required("machines.graalvm.windows.sha256"));
+        assertThat(pins.get(3).source())
+                .isEqualTo(URI.create(machines.required("machines.graalvm.macos-arm64.url")));
+        assertThat(pins.get(3).sha256())
+                .isEqualTo(machines.required("machines.graalvm.macos-arm64.sha256"));
         final String action =
                 Files.readString(Path.of("..", ".github", "actions", "pinned-jdk", "action.yml"));
         assertThat(action)
                 .as("shfmt's digest as the action pins it")
-                .contains(pins.get(3).sha256())
-                .contains(pins.get(4).sha256());
-        assertThat(pins.get(4).source().toString()).endsWith("_linux_arm64").doesNotContain("$");
-        assertThat(pins.get(3).source().toString())
+                .contains(pins.get(4).sha256())
+                .contains(pins.get(5).sha256());
+        assertThat(pins.get(5).source().toString()).endsWith("_linux_arm64").doesNotContain("$");
+        assertThat(pins.get(4).source().toString())
                 .as("the version filled in")
                 .endsWith("_linux_amd64")
                 .startsWith("https://github.com/mvdan/sh/releases/download/v")
@@ -72,13 +77,13 @@ class RepositoryPinnedMirrorTest {
                                 "porelo",
                                 "machines",
                                 "install-musl.sh"));
-        assertThat(pins.get(5).source())
+        assertThat(pins.get(6).source())
                 .isEqualTo(URI.create("https://musl.cc/x86_64-linux-musl-native.tgz"));
         assertThat(installer)
                 .as("each musl download's digest as the installer pins it")
-                .contains("MUSL_SHA256=" + pins.get(5).sha256())
-                .contains("ZLIB_SHA256=" + pins.get(6).sha256());
-        assertThat(pins.get(6).source().toString())
+                .contains("MUSL_SHA256=" + pins.get(6).sha256())
+                .contains("ZLIB_SHA256=" + pins.get(7).sha256());
+        assertThat(pins.get(7).source().toString())
                 .as("zlib's version filled in")
                 .matches("https://zlib\\.net/fossils/zlib-[0-9.]+\\.tar\\.gz");
     }

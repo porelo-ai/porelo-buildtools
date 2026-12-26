@@ -113,8 +113,8 @@ final class PinnedMirror {
 
     /**
      * Every file a porelo-buildtools checkout fetches by the pinned rule: the GraalVM for Linux on
-     * both processors and for Windows from {@code machines/pom.xml}, shfmt from the {@code
-     * pinned-jdk} action, and the musl toolchain and zlib from the musl installer.
+     * both processors, for Windows and for macOS from {@code machines/pom.xml}, shfmt from the
+     * {@code pinned-jdk} action, and the musl toolchain and zlib from the musl installer.
      *
      * @param root the checkout
      * @return the pins, in that order
@@ -140,6 +140,12 @@ final class PinnedMirror {
                         "GraalVM for Windows",
                         machines.required("machines.graalvm.windows.url"),
                         machines.required("machines.graalvm.windows.sha256"),
+                        machines.file()));
+        pins.add(
+                pin(
+                        "GraalVM for macOS on arm64",
+                        machines.required("machines.graalvm.macos-arm64.url"),
+                        machines.required("machines.graalvm.macos-arm64.sha256"),
                         machines.file()));
         final Path action = root.resolve(Path.of(".github", "actions", "pinned-jdk", "action.yml"));
         final String steps = read(action);
