@@ -237,6 +237,7 @@ The list is in the check (`PermissionsRule.WRITES`), the same for every reposito
 | `update.yml` | `packages` | `contents`, `pull-requests` | moves the pinned packages' versions the same way |
 | `site.yml` | `publish` | `pages`, `id-token` | publishes the documentation site |
 | `windows.yml` | `windows` | `id-token`, `attestations` | the Windows workflow's job attests the Windows packages it built |
+| `build.yml` | `attest-macos` | `id-token`, `attestations` | attests the Mac's disk image, apart from the jobs that build and test |
 | `release.yml` | `publish` | `contents` | creates porelo-host's release with the runner's `gh` alone |
 | `site.yml`, `shared-rules.yml`, `workflows.yml`, `build.yml` | `prune` | `actions` | keeps only the newest entry of each cache, with the runner's `gh` alone |
 

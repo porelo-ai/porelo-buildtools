@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class CheckActionsTest {
@@ -1552,6 +1553,42 @@ class CheckActionsTest {
 
         assertThat(check(directory)).isEqualTo(Stop.REFUSED);
         assertThat(stderr()).contains("job 'test'").doesNotContain("job 'windows'");
+    }
+
+    @Test
+    void acceptsTheAttestationInTheBuildsMacJob() throws IOException {
+        named("build.yml", macAttestation("attest-macos", ""));
+
+        assertThat(check(directory)).as(stderr()).isEqualTo(0);
+    }
+
+    // Prevents the name of the Mac's job from opening the same rights, or a further one, elsewhere.
+    @ParameterizedTest
+    @CsvSource({
+        "windows.yml, attest-macos, '', 'id-token: write', no write there",
+        "release.yml, attest-macos, '', 'attestations: write', no write there",
+        "build.yml, attest-linux, '', 'id-token: write', no write there",
+        "build.yml, build, '', 'id-token: write', only actions there",
+        "build.yml, build, '', 'attestations: write', only actions there",
+        "build.yml, attest-macos, contents, 'contents: write', 'only attestations, id-token there'",
+        "build.yml, attest-macos, packages, 'packages: write', 'only attestations, id-token there'"
+    })
+    void refusesTheMacAttestationsWritesElsewhereAndAnyFurtherOne(
+            String file, String job, String further, String refused, String allowed)
+            throws IOException {
+        named(file, macAttestation(job, further));
+
+        assertThat(check(directory)).isEqualTo(Stop.REFUSED);
+        assertThat(stderr()).contains("'" + refused + "' in job '" + job + "'", allowed);
+    }
+
+    private static String macAttestation(String job, String further) {
+        return "on: push\npermissions:\n  contents: read\njobs:\n  "
+                + job
+                + ":\n    permissions:\n      id-token: write\n      attestations: write\n"
+                + (further.isEmpty() ? "" : "      " + further + ": write\n")
+                + "    runs-on: ubuntu-latest\n"
+                + STEP;
     }
 
     @Test

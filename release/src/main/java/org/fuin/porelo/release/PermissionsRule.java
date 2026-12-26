@@ -54,7 +54,10 @@ final class PermissionsRule implements FileRule {
                     Map.entry("build.yml/prune", Set.of("actions")),
                     // The Windows workflow's job attests that the Windows packages it built were
                     // built here, by this workflow.
-                    Map.entry("windows.yml/windows", Set.of("id-token", "attestations")));
+                    Map.entry("windows.yml/windows", Set.of("id-token", "attestations")),
+                    // Attests the Mac's disk image apart from the jobs that build it and run
+                    // tests, so their steps never hold these rights.
+                    Map.entry("build.yml/attest-macos", Set.of("id-token", "attestations")));
 
     /** The key every workflow's jobs stand under, once its comment is taken off. */
     private static final Pattern JOBS = Pattern.compile("^jobs:\\s*$");
