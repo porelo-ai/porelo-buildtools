@@ -4,6 +4,7 @@
 # and host download repositories: all but the newest three and those a pointer file names, once every file in one is
 # older than two days. The releases channel is never touched.
 # The daily run deletes; a run started by hand only lists unless asked to delete.
+# A job of its own keeps a second copy of what porelo-journeys pins, on every run.
 name: Prune snapshot packages
 
 on:
@@ -84,3 +85,70 @@ jobs:
                   [ "$DELETE" != true ] || flag=--delete
                   java -cp "release/target/classes:$(cat release/target/cp.txt)" org.fuin.porelo.release.Main \
                       prune-folders $flag
+
+    # Apart from the clean-up, so neither hides the other's failure; github.com alone, whose Artifactory it is.
+    journeys-pins:
+        name: Second copy of the porelo-journeys pins
+        if: github.server_url == 'https://github.com'
+        runs-on: ubuntu-26.04
+        env:
+            MAVEN_SNAPSHOTS_URL: ${{ vars.MAVEN_SNAPSHOTS_URL }}
+            PORELO_PACKAGES_READ_TOKEN: ${{ secrets.PORELO_PACKAGES_READ_TOKEN }}
+        timeout-minutes: 45
+        steps:
+            # A forge with no registry or no token for it would quietly read Sonatype's snapshots alone.
+            - name: A forge names its registry and its token
+              env:
+                  SERVER_URL: ${{ github.server_url }}
+              run: |
+                  [ "$SERVER_URL" != 'https://github.com' ] || exit 0
+                  [ -n "$MAVEN_SNAPSHOTS_URL" ] || { echo "::error::MAVEN_SNAPSHOTS_URL is empty on $SERVER_URL"; exit 1; }
+                  [ -n "$PORELO_PACKAGES_READ_TOKEN" ] || { echo "::error::PORELO_PACKAGES_READ_TOKEN is empty on $SERVER_URL"; exit 1; }
+
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: The pinned GraalVM
+              uses: ./.github/actions/pinned-jdk
+
+            - name: Build the command
+              run: |
+                  set -eu
+                  ./mvnw -B -q -s settings.xml -pl release -am install -DskipTests
+                  ./mvnw -B -q -s settings.xml -pl release dependency:build-classpath -Dmdep.outputFile=target/cp.txt
+
+            - name: skopeo, by version
+              uses: ./.github/actions/porelo-fetch/packages
+              with:
+                  packages: skopeo=1.21.0~pre1-2build1
+
+            # After the build, so nothing of it is there while Maven runs.
+            - name: The porelo-journeys checkout whose pins are read
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  repository: porelo-ai/porelo-journeys
+                  ref: main
+                  path: journeys
+
+            # The command runs porelo-image.sh of the checkout it is given, as the account whose process holds the
+            # token, and a link could make it read a file outside the checkout.
+            - name: Only addresses and digests of it are used
+              run: |
+                  set -eu
+                  find journeys -type l -delete
+                  rm -rf journeys/.github
+                  cp -R .github journeys/.github
+
+            # What is there already is only asked for. The token reaches the command through its environment alone.
+            - name: The pinned files and images in the mirrors
+              env:
+                  JF_URL: ${{ vars.JF_URL }}
+                  JF_ACCESS_TOKEN: ${{ secrets.JF_ACCESS_TOKEN }}
+              run: |
+                  set -eu
+                  [ -n "$JF_URL" ] || { echo "::error::variable JF_URL is not set"; exit 1; }
+                  [ -n "${JF_ACCESS_TOKEN:+set}" ] || { echo "::error::secret JF_ACCESS_TOKEN is not set"; exit 1; }
+                  java -cp "release/target/classes:$(cat release/target/cp.txt)" org.fuin.porelo.release.Main \
+                      pinned-mirror journeys

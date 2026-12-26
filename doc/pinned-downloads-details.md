@@ -213,6 +213,9 @@ again by the pauses of the files' copy. A pin that fails does not keep the other
 
 - **In the Build:** the Publish job runs it on `main` on github.com, with `JF_URL` and `JF_ACCESS_TOKEN`, after the
   jars are deployed.
+- **For porelo-journeys:** the workflow *Prune snapshot packages* runs it daily, in a job of its own, on that
+  repository's `main`. The checkout's links are deleted and its `.github` replaced by porelo-buildtools' own first, so
+  no script of it runs beside the token.
 - **The musl toolchain:** musl.cc does not answer GitHub's runners, so the musl toolchain reaches the mirror only by a
   run of the command from a machine musl.cc answers. Until then the Publish job ends with 2 on it, and the other files
   still go up.
