@@ -18,8 +18,7 @@ import java.util.Map;
  *
  * <p>A repository with a {@code packages/<distribution>.list} must hold every copy; one with
  * neither a list nor a copy is not asked. A file that carries another repository's token is copied
- * whole, so no copy is changed on its own. While the copies move, the one before the last change is
- * taken too, by {@link SharedBefore}, and named as still to be copied.
+ * whole, so no copy is changed on its own.
  */
 final class SharedPackages {
 
@@ -89,8 +88,6 @@ final class SharedPackages {
                 final String got = sha256(Files.readAllBytes(file));
                 if (shared.equals(got)) {
                     fine.add("OK    " + file + " is the shared " + master);
-                } else if (got.equals(SharedBefore.PACKAGES.get(copy))) {
-                    fine.add(SharedBefore.line(file, master));
                 } else {
                     faults.add(
                             file
