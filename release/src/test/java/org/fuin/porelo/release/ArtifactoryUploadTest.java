@@ -85,6 +85,48 @@ class ArtifactoryUploadTest {
         server.stop(0);
     }
 
+    // Prevents an upload of more than 2 GiB from being cut short or held in memory.
+    @Test
+    void uploadsAFileLargerThanAnArrayHolds() throws Exception {
+        final long size = (1L << 31) + 5;
+        final java.util.concurrent.atomic.AtomicLong received =
+                new java.util.concurrent.atomic.AtomicLong();
+        server.createContext(
+                "/artifactory/porelo-files/",
+                exchange -> {
+                    final byte[] part = new byte[1 << 20];
+                    for (int n = exchange.getRequestBody().read(part);
+                            n >= 0;
+                            n = exchange.getRequestBody().read(part)) {
+                        received.addAndGet(n);
+                    }
+                    exchange.sendResponseHeaders(201, -1);
+                    exchange.close();
+                });
+        // Sparse: it has the length and takes no space.
+        final Path file = dir.resolve("large.zip");
+        try (var sparse = new java.io.RandomAccessFile(file.toFile(), "rw")) {
+            sparse.setLength(size);
+        }
+
+        artifactory.upload("porelo-files/pinned/large.zip", file, "");
+
+        assertThat(received).as("every byte arrived").hasValue(size);
+    }
+
+    // Prevents a file of some gigabytes from being given up on while it is still going out.
+    @Test
+    void theTimeForAnUploadGrowsWithTheFile() {
+        final var http =
+                new Artifactory.Http(
+                        URI.create("http://127.0.0.1"), TOKEN, java.time.Duration.ofMinutes(10));
+
+        assertThat(http.uploadLimit(1_000_000)).isEqualTo(java.time.Duration.ofMinutes(10));
+        assertThat(http.uploadLimit(2_257_377_039L))
+                .as("about 9 minutes more, so one attempt fits a job of 30 minutes")
+                .isBetween(java.time.Duration.ofMinutes(18), java.time.Duration.ofMinutes(20));
+    }
+
     @Test
     void uploadsTheFileWithBothChecksumsItsPropertiesAndTheToken() throws Exception {
         final Path file = Files.writeString(dir.resolve("porelo-mcp_0.1.0_amd64.deb"), "a package");

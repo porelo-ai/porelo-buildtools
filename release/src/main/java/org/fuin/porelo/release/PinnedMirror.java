@@ -5,10 +5,7 @@ import java.io.PrintStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -330,7 +327,14 @@ final class PinnedMirror {
         boolean refused = false;
         boolean unanswered = false;
         for (final Pin pin : pins) {
-            final int code = filled(pin);
+            int code;
+            try {
+                code = filled(pin);
+            } catch (RuntimeException ex) {
+                // Whatever one file runs into, the others are still tried.
+                err.println("::error::" + pin.what() + ": " + ex);
+                code = Stop.REFUSED;
+            }
             refused |= code == Stop.REFUSED;
             unanswered |= code != 0 && code != Stop.REFUSED;
         }
@@ -354,47 +358,12 @@ final class PinnedMirror {
             err.println("::error::" + pin.what() + ": " + Web.reason(ex));
             return Stop.UNANSWERED;
         }
-        final Optional<byte[]> body;
-        try {
-            body = web.read(pin.source());
-        } catch (IOException ex) {
-            err.println("::error::" + pin.what() + ": " + Web.reason(ex));
-            return Stop.UNANSWERED;
-        }
-        if (body.isEmpty()) {
-            err.println("::error::" + pin.what() + ": " + pin.source() + " answered HTTP 404");
-            return Stop.REFUSED;
-        }
-        final String got = sha256(body.get());
-        if (!got.equals(pin.sha256())) {
-            err.println(
-                    "::error::"
-                            + pin.what()
-                            + ": "
-                            + pin.source()
-                            + " has the digest "
-                            + got
-                            + ", not the pinned "
-                            + pin.sha256()
-                            + "; nothing was uploaded");
-            return Stop.REFUSED;
-        }
-        return uploaded(pin, body.get());
-    }
-
-    private int uploaded(Pin pin, byte[] body) {
         Path folder = null;
         try {
             folder = Files.createTempDirectory("pinned-mirror-");
-            final Path file = folder.resolve(pin.name());
-            Files.write(file, body);
-            return command.run(List.of("put", file.toString(), pin.target()));
+            return copied(pin, folder.resolve(pin.name()));
         } catch (IOException ex) {
-            err.println(
-                    "::error::"
-                            + pin.what()
-                            + ": cannot keep it for the upload: "
-                            + Web.reason(ex));
+            err.println("::error::" + pin.what() + ": cannot keep it here: " + Web.reason(ex));
             return Stop.REFUSED;
         } finally {
             if (folder != null) {
@@ -408,11 +377,32 @@ final class PinnedMirror {
         }
     }
 
-    private static String sha256(byte[] bytes) {
+    /** Fetches a file, never whole in memory, and uploads it once its digest is the pinned one. */
+    private int copied(Pin pin, Path file) {
+        final Optional<String> got;
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("every Java has SHA-256", ex);
+            got = web.file(pin.source(), file);
+        } catch (IOException ex) {
+            err.println("::error::" + pin.what() + ": " + Web.reason(ex));
+            return Stop.UNANSWERED;
         }
+        if (got.isEmpty()) {
+            err.println("::error::" + pin.what() + ": " + pin.source() + " answered HTTP 404");
+            return Stop.REFUSED;
+        }
+        if (!got.get().equals(pin.sha256())) {
+            err.println(
+                    "::error::"
+                            + pin.what()
+                            + ": "
+                            + pin.source()
+                            + " has the digest "
+                            + got.get()
+                            + ", not the pinned "
+                            + pin.sha256()
+                            + "; nothing was uploaded");
+            return Stop.REFUSED;
+        }
+        return command.run(List.of("put", file.toString(), pin.target()));
     }
 }

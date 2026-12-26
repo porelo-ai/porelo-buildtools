@@ -189,6 +189,9 @@ public interface Artifactory {
         /** How long an attempt may take: a few hundred megabytes take longer than a call. */
         private static final Duration ATTEMPT = Duration.ofMinutes(10);
 
+        /** The slowest upload still waited for beyond that, in bytes a second. */
+        private static final long SLOWEST = 4L * 1024 * 1024;
+
         private final String root;
 
         private final String token;
@@ -305,7 +308,7 @@ public interface Artifactory {
                             .header("X-Checksum-Sha256", digest(file, "SHA-256"))
                             .PUT(HttpRequest.BodyPublishers.ofFile(file));
             try {
-                sent("PUT", address, request)
+                sent("PUT", address, request, uploadLimit(size))
                         .orElseThrow(() -> new IOException("PUT " + address + ": HTTP 404"));
             } catch (Unanswered ex) {
                 // A file gone or changed while it was sent: asking again sends something else.
@@ -317,6 +320,11 @@ public interface Artifactory {
                 }
                 throw ex;
             }
+        }
+
+        /** How long one attempt at an upload may take, which grows with the file. */
+        Duration uploadLimit(long size) {
+            return attempt.plusSeconds(size / SLOWEST);
         }
 
         @Override
@@ -504,7 +512,13 @@ public interface Artifactory {
 
         private Optional<byte[]> sent(String method, URI address, HttpRequest.Builder request)
                 throws IOException {
-            request.timeout(attempt);
+            return sent(method, address, request, attempt);
+        }
+
+        private Optional<byte[]> sent(
+                String method, URI address, HttpRequest.Builder request, Duration limit)
+                throws IOException {
+            request.timeout(limit);
             authorize(request);
             final HttpResponse<byte[]> response;
             try {

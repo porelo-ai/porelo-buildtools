@@ -1,0 +1,2 @@
+title: "`pinned-mirror` copies a file of more than 2 GB: it is streamed into a file with its digest taken on the way, never held in memory, and the time for an upload grows with the file. Whatever one file fails with is named, and the others are still copied."
+type: fixed

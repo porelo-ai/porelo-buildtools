@@ -2,6 +2,7 @@ package org.fuin.porelo.release;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -12,10 +13,13 @@ import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -24,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 @Tag("integration")
 class WebTest {
@@ -187,6 +192,66 @@ class WebTest {
         statuses.add(404);
         assertThat(quick().read(address("/flaky"))).as("a 404 is not there, at once").isEmpty();
         assertThat(waited).as("no pause").isEmpty();
+    }
+
+    // Prevents a pinned file over 2 GiB, more than an array holds, from ending the command.
+    @Test
+    void readsAFileLargerThanAnArrayHolds() throws Exception {
+        final Path nowhere = Path.of("/dev/null");
+        assumeThat(nowhere).as("a file that keeps nothing, so 2 GiB are never written").exists();
+        final byte[] part = new byte[1 << 20];
+        final long parts = 2049;
+        final MessageDigest served = MessageDigest.getInstance("SHA-256");
+        server.createContext(
+                "/large",
+                exchange -> {
+                    exchange.sendResponseHeaders(200, parts * part.length);
+                    for (long n = 0; n < parts; n++) {
+                        exchange.getResponseBody().write(part);
+                    }
+                    exchange.close();
+                });
+        for (long n = 0; n < parts; n++) {
+            served.update(part);
+        }
+
+        assertThat(quick().file(address("/large"), nowhere))
+                .as("the digest of every byte served")
+                .contains(HexFormat.of().formatHex(served.digest()));
+    }
+
+    // Prevents what a broken attempt left from standing before the file the next one brings.
+    @Test
+    void writesAFileAnewAfterAnAttemptThatBrokeOff(@TempDir Path dir) throws Exception {
+        final Deque<Integer> sent = new ConcurrentLinkedDeque<>(List.of(9));
+        server.createContext(
+                "/broken",
+                exchange -> {
+                    final byte[] body = "the whole file".getBytes(StandardCharsets.UTF_8);
+                    final Integer first = sent.poll();
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body, 0, first == null ? body.length : first);
+                    exchange.getResponseBody().flush();
+                    exchange.close();
+                });
+        final Path file = dir.resolve("file");
+
+        assertThat(quick().file(address("/broken"), file)).isPresent();
+
+        assertThat(file).as("only the second attempt's bytes").hasContent("the whole file");
+        assertThat(said).as("the attempt that broke off is told").hasSize(1);
+    }
+
+    // Prevents an error's page from being kept as the file.
+    @Test
+    void keepsNothingOfAnAnswerThatIsNoFile(@TempDir Path dir) throws Exception {
+        statuses.add(404);
+        assertThat(quick().file(address("/flaky"), dir.resolve("file"))).isEmpty();
+        statuses.add(403);
+
+        assertThatThrownBy(() -> quick().file(address("/flaky"), dir.resolve("file")))
+                .hasMessageEndingWith(": HTTP 403");
+        assertThat(dir.resolve("file")).isEmptyFile();
     }
 
     /** A reader whose pauses only move a clock of its own. */

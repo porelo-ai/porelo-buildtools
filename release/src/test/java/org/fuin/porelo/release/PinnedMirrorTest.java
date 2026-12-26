@@ -169,6 +169,27 @@ class PinnedMirrorTest {
                 .containsExactly("porelo-files/pinned/" + sha256("other") + "/other-1.0.tar.gz []");
     }
 
+    // Prevents one file that fails in a way nobody thought of from keeping the others out.
+    @Test
+    void goesOnWithTheRestAfterAnyFailureAndEndsRed() {
+        web.serve(OTHER, "other");
+        final Web failing =
+                (address, headers) -> {
+                    if (address.equals(URI.create(TOOL))) {
+                        throw new IllegalArgumentException("too many bytes");
+                    }
+                    return web.read(address, headers);
+                };
+
+        final int code = run(failing, pin(TOOL, "pinned"), pin(OTHER, "other"));
+
+        assertThat(code).as("red").isNotZero();
+        assertThat(err.toString(StandardCharsets.UTF_8))
+                .as("says which and why")
+                .contains("the tool: ", "too many bytes");
+        assertThat(artifactory.uploaded).as("the other one is there").hasSize(1);
+    }
+
     // Prevents a pinned address that is gone from reading as a mirror that is filled.
     @Test
     void refusesWhenThePinnedAddressHasNoFile() {
