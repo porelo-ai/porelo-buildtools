@@ -1,5 +1,8 @@
 package org.fuin.porelo.release;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -32,7 +35,8 @@ import org.xml.sax.SAXException;
  * Deletes old version folders from the download repositories of the Windows, IntelliJ and host
  * packages: in each {@code snapshots} folder, the newest versions stay and so does every folder a
  * pointer file names, and a folder goes only when all its files are old. The {@code releases}
- * channel is never listed.
+ * channel is never listed. In {@code porelo-files}, where a product's snapshots and releases lie
+ * side by side, a folder counts only when its name says that it is a snapshot.
  */
 public final class PruneFolders {
 
@@ -44,6 +48,9 @@ public final class PruneFolders {
 
     /** The host's downloads. */
     static final String HOST = "porelo-dist-host";
+
+    /** The files beside the package channels; only the products named here are ever listed. */
+    static final String FILES = "porelo-files";
 
     /** The channel pruned; the only one. */
     static final String SNAPSHOTS = "snapshots";
@@ -59,12 +66,19 @@ public final class PruneFolders {
 
     private static final Pattern VERSION = Pattern.compile("[0-9][0-9A-Za-z.+~-]{0,127}");
 
+    /**
+     * A name that says it is a snapshot, as a release's never does: with a tilde as the packages
+     * have it, or with a hyphen as porelo-client's archives do.
+     */
+    private static final Pattern SNAPSHOT =
+            Pattern.compile("[0-9][0-9A-Za-z.+-]{0,99}[~-]snapshot\\.[0-9]{1,18}");
+
     private static final Pattern PREFIX = Pattern.compile("([a-z][a-z0-9-]{0,63}/)?");
 
-    private static final Pattern REPOSITORY = Pattern.compile("porelo-dist-[a-z]{1,32}");
+    private static final Pattern REPOSITORY = Pattern.compile("porelo-dist-[a-z]{1,32}|" + FILES);
 
     private static final Pattern POINTER =
-            Pattern.compile("snapshots/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*");
+            Pattern.compile("([a-z][a-z0-9-]{0,63}/)?snapshots/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*");
 
     private static final Pattern NAMED = Pattern.compile("(?:^|/)snapshots/([^/\\s\"'?#]+)/");
 
@@ -86,6 +100,9 @@ public final class PruneFolders {
                 if (!PREFIX.matcher(prefix).matches()) {
                     throw new IllegalArgumentException("not a product prefix: " + prefix);
                 }
+                if (key.equals(FILES) && prefix.isEmpty()) {
+                    throw new IllegalArgumentException(FILES + " is never listed as a whole");
+                }
             }
             for (String pointer : pointers) {
                 if (!POINTER.matcher(pointer).matches() || pointer.contains("..")) {
@@ -95,15 +112,55 @@ public final class PruneFolders {
             prefixes = List.copyOf(prefixes);
             pointers = List.copyOf(pointers);
         }
+
+        /** Whether the versions lie directly below the product, releases among them. */
+        private boolean flat() {
+            return key.equals(FILES);
+        }
+
+        /** The folder a product's versions lie in. */
+        private String root(String prefix) {
+            return flat() ? prefix.substring(0, prefix.length() - 1) : prefix + SNAPSHOTS;
+        }
+
+        /** Whether a folder below {@link #root} may be counted or deleted. */
+        private boolean counts(String name) {
+            return isVersion(name) && (!flat() || SNAPSHOT.matcher(name).matches());
+        }
+
+        /** What a message calls it: the products of {@link #FILES} are read each by itself. */
+        private String label() {
+            return flat() ? key + "/" + root(prefixes.getFirst()) : key;
+        }
+
+        /** The only way a delete path is made: a known prefix and a name that counts. */
+        String deletePath(String prefix, String name) {
+            if (!prefixes.contains(prefix) || !counts(name)) {
+                throw new IllegalArgumentException("not a folder to delete: " + prefix + name);
+            }
+            return root(prefix) + "/" + name;
+        }
     }
 
-    /** What is pruned: the three repositories and their products. */
+    /** A product of {@link #FILES}, alone, so a fault in one does not stop the other. */
+    private static Repository files(String product) {
+        return new Repository(
+                FILES,
+                List.of(product + "/"),
+                List.of(
+                        product + "/snapshots/macos-arm64/latest.json",
+                        product + "/snapshots/windows-x64/latest.json"));
+    }
+
+    /** What is pruned: the repositories and their products. */
     static final List<Repository> REPOSITORIES =
             List.of(
                     new Repository(WINDOWS, List.of("", PLANNER), List.of()),
                     new Repository(HOST, List.of(""), List.of()),
                     new Repository(
-                            INTELLIJ, List.of(""), List.of("snapshots/latest/updatePlugins.xml")));
+                            INTELLIJ, List.of(""), List.of("snapshots/latest/updatePlugins.xml")),
+                    files("porelo-client"),
+                    files("porelo-adapters"));
 
     /**
      * A version folder as read.
@@ -137,7 +194,7 @@ public final class PruneFolders {
     private final PrintStream err;
 
     /**
-     * Prunes the three download repositories.
+     * Prunes the download repositories.
      *
      * @param artifactory where
      * @param out what is listed and done
@@ -288,6 +345,29 @@ public final class PruneFolders {
         return new Pointed(bound, all);
     }
 
+    /**
+     * The snapshot folder a JSON pointer names, in its {@code version}.
+     *
+     * @param json the file's bytes
+     * @return the name
+     * @throws IOException when it is no readable JSON or its version is no snapshot's
+     */
+    static Pointed namedByJson(byte[] json) throws IOException {
+        if (json.length > POINTER_LIMIT) {
+            throw new IOException("a pointer file of " + json.length + " bytes is no pointer");
+        }
+        final JsonNode version =
+                new ObjectMapper()
+                        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readTree(json)
+                        .path("version");
+        if (!version.isTextual() || !SNAPSHOT.matcher(version.textValue()).matches()) {
+            throw new IOException("its version " + version + " names no snapshot folder");
+        }
+        final Set<String> names = Set.of(version.textValue());
+        return new Pointed(names, names);
+    }
+
     private static void collect(Node node, Set<String> names) {
         if (node.getNodeType() == Node.TEXT_NODE || node.getNodeType() == Node.CDATA_SECTION_NODE) {
             addNamed(node.getNodeValue(), names);
@@ -333,10 +413,10 @@ public final class PruneFolders {
                 }
                 code = Math.max(code, deleteAll(repository, plan, now));
             } catch (Stop stop) {
-                err.println("prune-folders: " + repository.key() + ": " + stop.getMessage());
+                err.println("prune-folders: " + repository.label() + ": " + stop.getMessage());
                 code = Math.max(code, stop.code());
             } catch (IOException ex) {
-                err.println("prune-folders: " + repository.key() + ": " + Web.reason(ex));
+                err.println("prune-folders: " + repository.label() + ": " + Web.reason(ex));
                 code = Math.max(code, Stop.UNANSWERED);
             }
         }
@@ -353,11 +433,11 @@ public final class PruneFolders {
         final Set<String> bound = new HashSet<>();
         for (String pointer : repository.pointers()) {
             try {
+                final byte[] file = artifactory.call("GET", "/" + repository.key() + "/" + pointer);
                 final Pointed named =
-                        named(
-                                artifactory.call("GET", "/" + repository.key() + "/" + pointer),
-                                repository.key(),
-                                pointer);
+                        repository.flat()
+                                ? namedByJson(file)
+                                : named(file, repository.key(), pointer);
                 pointed.addAll(named.all());
                 bound.addAll(named.bound());
             } catch (IOException ex) {
@@ -375,7 +455,7 @@ public final class PruneFolders {
         final Set<String> present = new HashSet<>();
         final Map<String, List<Folder>> read = new TreeMap<>();
         for (String prefix : repository.prefixes()) {
-            final String root = prefix + SNAPSHOTS;
+            final String root = repository.root(prefix);
             final List<Artifactory.Child> children =
                     artifactory
                             .children(repository.key(), root)
@@ -388,7 +468,7 @@ public final class PruneFolders {
                                                             + " is not there"));
             final List<Folder> folders = new ArrayList<>();
             for (Artifactory.Child child : children) {
-                if (child.folder() && isVersion(child.name())) {
+                if (child.folder() && repository.counts(child.name())) {
                     folders.add(folder(repository.key(), root, child.name()));
                 } else if (child.folder()) {
                     out.println(
@@ -398,24 +478,28 @@ public final class PruneFolders {
                                     + root
                                     + "/"
                                     + child.name()
-                                    + "  not a version");
+                                    + (repository.flat() ? "  not a snapshot" : "  not a version"));
                 }
             }
             folders.forEach(folder -> present.add(folder.name()));
             read.put(prefix, folders);
         }
         // A pointer that names no folder the listing holds cannot be what an installer reads.
-        if (!repository.pointers().isEmpty() && bound.stream().noneMatch(present::contains)) {
+        // Each JSON pointer is one system's, so there every one must hold.
+        if (repository.flat()
+                ? !present.containsAll(bound)
+                : !repository.pointers().isEmpty() && bound.stream().noneMatch(present::contains)) {
             throw Stop.unanswered(
                     "the pointers of "
-                            + repository.key()
+                            + repository.label()
                             + " name "
                             + bound
-                            + ", none of which is listed, so nothing is deleted there");
+                            + (repository.flat() ? ", not all of" : ", none of")
+                            + " which is listed, so nothing is deleted there");
         }
         for (Map.Entry<String, List<Folder>> product : read.entrySet()) {
             final Selection selection = select(product.getValue(), pointed, now);
-            say(repository.key(), product.getKey() + SNAPSHOTS, selection, product.getValue());
+            say(repository.key(), repository.root(product.getKey()), selection, product.getValue());
             plan.put(product.getKey(), selection);
         }
         return plan;
@@ -459,14 +543,6 @@ public final class PruneFolders {
                 "keep   " + repository + "/" + root + "  " + String.join(" ", selection.kept()));
     }
 
-    /** The only way a delete path is made: a known prefix, {@code snapshots/}, a version name. */
-    static String deletePath(String prefix, String name) {
-        if (!PREFIX.matcher(prefix).matches() || !isVersion(name)) {
-            throw new IllegalArgumentException("not a folder to delete: " + prefix + name);
-        }
-        return prefix + SNAPSHOTS + "/" + name;
-    }
-
     /** Deletes what the plan says; an unanswered call stops this repository's deletions. */
     private int deleteAll(Repository repository, Map<String, Selection> plan, Instant now) {
         int gone = 0;
@@ -478,11 +554,11 @@ public final class PruneFolders {
                 if (unanswered) {
                     break;
                 }
-                final String path = deletePath(prefix, name);
+                final String path = repository.deletePath(prefix, name);
                 try {
                     // Deleting a folder takes whatever lies in it now, so it is looked at once
                     // more.
-                    final Folder before = folder(repository.key(), prefix + SNAPSHOTS, name);
+                    final Folder before = folder(repository.key(), repository.root(prefix), name);
                     if (!isOld(before, now.minus(AGE))) {
                         out.println("keep   " + repository.key() + "/" + path + "  changed");
                         continue;
@@ -504,7 +580,7 @@ public final class PruneFolders {
                 }
             }
         }
-        out.println(repository.key() + ": deleted " + gone + ", could not delete " + failed);
+        out.println(repository.label() + ": deleted " + gone + ", could not delete " + failed);
         if (unanswered) {
             return Stop.UNANSWERED;
         }

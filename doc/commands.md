@@ -453,14 +453,20 @@ Every push to `main` of a repository that ships a package adds a snapshot to Art
 ## What `prune-folders` deletes
 
 The Windows, IntelliJ and host downloads lie in `porelo-dist-windows`, `porelo-dist-intellij` and `porelo-dist-host`, one
-folder per version under `snapshots/`, and nothing else removes one. The workflow *Prune snapshot packages* runs
-`prune-folders [--delete]` after `prune-snapshots`, with the same token and the same dry-run switch.
+folder per version under `snapshots/`, and nothing else removes one. In `porelo-files` the versions of `porelo-client`
+and `porelo-adapters` lie directly below the product, `<product>/<version>/`, snapshots and releases side by side. The
+workflow *Prune snapshot packages* runs `prune-folders [--delete]` after `prune-snapshots`, with the same token and the
+same dry-run switch.
 
 - **What it reads:** `JF_URL` and `JF_ACCESS_TOKEN`, as `prune-snapshots` does.
 - **Which folders:** directly below `snapshots/` of each product - the root, and `porelo-planner/` in the Windows
   repository, each ordered and kept on its own. Only a name that starts with a digit and holds letters, digits and
   `.+~-` is a version; any other (`latest`, say) is never deleted and does not count among the newest three. The
   `releases` channel is never listed.
+- **In `porelo-files`** only those two products are ever listed, never the repository as a whole, so `pinned/` and
+  `porelo-planner/` stay. A folder counts only when its name says that it is a snapshot, `<version>~snapshot.<number>`
+  as the adapters have it or `<version>-snapshot.<number>` as the client does: a release, `snapshots`, `releases` and
+  any other name are never deleted and do not count among the newest three.
 - **Which go:** the three newest versions as dpkg orders them stay, and so do the three whose youngest file was stored
   last, since an older naming such as `0.5.0-SNAPSHOT.46` sorts above `0.5.0~snapshot.47`; a folder with no file takes no
   place. Every folder a pointer file names stays too. Of
@@ -471,9 +477,12 @@ folder per version under `snapshots/`, and nothing else removes one. The workflo
   is read as XML without a DTD or an entity and is never deleted or rewritten. The `url` of every `plugin` element,
   relative ones taken from the pointer's own place, must yield a version folder, and at least one of them must be
   listed; every other `snapshots/<name>/` the file mentions is kept too. A pointer that is absent, unreadable or fails
-  that stops its repository.
-- **A fault stops its repository, not the others:** a listing that fails, a missing `snapshots` folder or a file that
-  cannot be dated deletes nothing there, says the service's own answer and fails the run.
+  that stops its repository. In `porelo-files` each product has `snapshots/macos-arm64/latest.json` and
+  `snapshots/windows-x64/latest.json`; the `version` each names stays. Both must be readable JSON and name a snapshot
+  folder that is listed.
+- **A fault stops its repository, not the others;** in `porelo-files` it stops its product alone. A listing that fails,
+  a missing `snapshots` or product folder or a file that cannot be dated deletes nothing there, says the service's own
+  answer and fails the run.
 
 | Code | When |
 |---|---|

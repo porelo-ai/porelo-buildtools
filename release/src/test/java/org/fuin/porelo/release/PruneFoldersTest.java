@@ -26,6 +26,8 @@ class PruneFoldersTest {
 
     private static final Instant YOUNG = NOW.minus(Duration.ofHours(30));
 
+    private static final Duration AGES = Duration.ofDays(400);
+
     private static final String POINTER = "snapshots/latest/updatePlugins.xml";
 
     private static final String REPO = PruneFolders.INTELLIJ;
@@ -78,16 +80,16 @@ class PruneFoldersTest {
     void aDeletePathIsMadeOnlyFromAKnownPrefixAndAVersionName() {
         for (String bad :
                 List.of("", ".", "..", "../x", "1/2", "latest", "1..2", "0.5/..", "%2e%2e", " 1")) {
-            assertThatThrownBy(() -> PruneFolders.deletePath("", bad))
+            assertThatThrownBy(() -> product("").deletePath("", bad))
                     .as("'%s' is no folder to delete", bad)
                     .isInstanceOf(IllegalArgumentException.class);
         }
         for (String prefix : List.of("..", "../", "/", "a//", "x/y/", "SNAPSHOTS/")) {
-            assertThatThrownBy(() -> PruneFolders.deletePath(prefix, "0.5.1"))
+            assertThatThrownBy(() -> product("").deletePath(prefix, "0.5.1"))
                     .as("'%s' is no product prefix", prefix)
                     .isInstanceOf(IllegalArgumentException.class);
         }
-        assertThat(PruneFolders.deletePath("porelo-planner/", "0.5.1~snapshot.3"))
+        assertThat(product("porelo-planner/").deletePath("porelo-planner/", "0.5.1~snapshot.3"))
                 .as("a known prefix and a version make the path")
                 .isEqualTo("porelo-planner/snapshots/0.5.1~snapshot.3");
     }
@@ -496,6 +498,132 @@ class PruneFoldersTest {
                 .doesNotContain(PruneFolders.HOST + "/snapshots/0.5.2")
                 .contains(PruneFolders.WINDOWS + "/snapshots/0.5.1");
         assertThat(stderr()).as("the answer is said").contains("HTTP 503").contains("Retry-After");
+    }
+
+    // Prevents the clean-up from taking a release for good, which lies beside the snapshots here.
+    @Test
+    void ofTheProductsInFilesOnlyOldSnapshotsGoAndAReleaseStays() {
+        for (String product : List.of("porelo-client", "porelo-adapters")) {
+            files(product, 5, 5);
+            artifactory.folder(PruneFolders.FILES, product + "/0.4.0", OLD.minus(AGES));
+            artifactory.folder(PruneFolders.FILES, product + "/0.5.2", OLD);
+            artifactory.folder(PruneFolders.FILES, product + "/0.5.2~rc.1", OLD);
+            artifactory.file(
+                    PruneFolders.FILES, product + "/releases/macos-arm64/latest.json", OLD);
+        }
+
+        assertThat(run(true)).as(stderr()).isZero();
+
+        assertThat(artifactory.deleted)
+                .as("two of five snapshots of each, and nothing that is none")
+                .containsExactlyInAnyOrder(
+                        "porelo-files/porelo-client/0.5.2-snapshot.1",
+                        "porelo-files/porelo-client/0.5.2-snapshot.2",
+                        "porelo-files/porelo-adapters/0.5.2~snapshot.1",
+                        "porelo-files/porelo-adapters/0.5.2~snapshot.2");
+    }
+
+    // Prevents a system's download from vanishing while its pointer still names it.
+    @Test
+    void theSnapshotEitherSystemsPointerNamesStaysHoweverOld() {
+        files("porelo-client", 5, 1);
+
+        run(true);
+
+        assertThat(artifactory.deleted)
+                .as("the first is what Windows reads")
+                .containsExactly("porelo-files/porelo-client/0.5.2-snapshot.2");
+    }
+
+    // Prevents a delete that nothing vouches for, and one product's fault from hiding the other's.
+    @Test
+    void aBrokenPointerDeletesNothingOfItsProductAndLeavesTheOtherAlone() {
+        final String pointer = "porelo-files/porelo-client/snapshots/windows-x64/latest.json";
+        for (String text :
+                List.of(
+                        "",
+                        "{\"version\":",
+                        "[]",
+                        "{}",
+                        "{\"version\":7}",
+                        "{\"version\":\"0.4.0\"}",
+                        "{\"version\":\"../porelo-planner\"}",
+                        "{\"version\":\"0.5.2-snapshot.99\"}",
+                        "{\"version\":\"0.5.2-snapshot.5\"} more",
+                        "missing")) {
+            artifactory.stored.clear();
+            artifactory.contents.clear();
+            artifactory.deleted.clear();
+            err.reset();
+            files("porelo-client", 5, 5);
+            files("porelo-adapters", 5, 5);
+            artifactory.folder(PruneFolders.FILES, "porelo-client/0.4.0", OLD);
+            if (text.equals("missing")) {
+                artifactory.contents.remove(pointer);
+            } else {
+                artifactory.contents.put(pointer, text.getBytes(StandardCharsets.UTF_8));
+            }
+
+            assertThat(run(true)).as("a pointer of '%s'", text).isEqualTo(Stop.UNANSWERED);
+
+            assertThat(artifactory.deleted)
+                    .as("a pointer of '%s' stops its own product alone", text)
+                    .containsExactly(
+                            "porelo-files/porelo-adapters/0.5.2~snapshot.1",
+                            "porelo-files/porelo-adapters/0.5.2~snapshot.2");
+            assertThat(stderr()).contains("prune-folders: porelo-files/porelo-client: the pointer");
+        }
+    }
+
+    // Prevents the second copies of the pinned files from being taken for a product.
+    @Test
+    void nothingElseInFilesIsEverListedOrDeleted() {
+        files("porelo-client", 5, 5);
+        files("porelo-adapters", 5, 5);
+        for (String other : List.of("pinned", "porelo-planner")) {
+            for (int n = 1; n <= 5; n++) {
+                artifactory.folder(PruneFolders.FILES, other + "/0.5.2~snapshot." + n, OLD);
+            }
+        }
+
+        assertThat(run(true)).as(stderr()).isZero();
+
+        assertThat(artifactory.listed)
+                .as("every listing lies in one of the two products")
+                .isNotEmpty()
+                .allMatch(path -> path.matches("porelo-files/porelo-(client|adapters)(/.*)?"));
+        assertThat(artifactory.deleteAttempts)
+                .allMatch(path -> path.matches("porelo-files/porelo-(client|adapters)/.*"));
+        assertThatThrownBy(
+                        () ->
+                                new PruneFolders.Repository(
+                                        PruneFolders.FILES, List.of(""), List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * Five old snapshots of a product in porelo-files, named as its own Build names them, and the
+     * number of the one each system's pointer names.
+     */
+    private void files(String product, int mac, int windows) {
+        final String base = product.equals("porelo-client") ? "0.5.2-snapshot." : "0.5.2~snapshot.";
+        for (int n = 1; n <= 5; n++) {
+            artifactory.folder(PruneFolders.FILES, product + "/" + base + n, OLD);
+        }
+        for (Map.Entry<String, Integer> system :
+                Map.of("macos-arm64", mac, "windows-x64", windows).entrySet()) {
+            artifactory.pointerText(
+                    PruneFolders.FILES,
+                    product + "/snapshots/" + system.getKey() + "/latest.json",
+                    "{\"version\":\""
+                            + base
+                            + system.getValue()
+                            + "\",\"file\":\"a.zip\",\"sha256\":\"00\",\"commit\":\"00\"}");
+        }
+    }
+
+    private static PruneFolders.Repository product(String prefix) {
+        return new PruneFolders.Repository(PruneFolders.WINDOWS, List.of(prefix), List.of());
     }
 
     private int run(boolean delete) {
