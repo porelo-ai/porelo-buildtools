@@ -102,3 +102,5 @@ exempt:
     reason: Porelo's porelo.yml cannot COPY the checkout, so its Containerfile cannot call the shared scripts.
   - file: .github/actions/artifactory/artifactory.sh
     reason: The shared Artifactory client; each call is https only with a connect timeout, held by ArtifactoryTest.
+  - file: machines/src/main/resources/org/fuin/porelo/machines/install-musl.sh
+    reason: The musl installer's own pins, which pinned-mirror reads through the Pin class of the installer.

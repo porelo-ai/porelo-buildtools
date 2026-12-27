@@ -23,7 +23,7 @@ hosts:            # required, a list
 check: []         # optional: directories searched beyond the four
 exempt: []        # optional: files check-fetches lets through
   # - file: <path>
-  #   reason: <why it may fetch bare>
+  #   reason: <why it may fetch bare, or pin a file with no second copy>
 ```
 
 Rules between the keys:
@@ -116,7 +116,7 @@ exempt:
 ## What `check-fetches` does
 
 `porelo-release check-fetches [REPOSITORY ROOT]` reads `downloads.yml` (a missing or malformed one ends it, non-zero)
-and refuses a bare fetch in these files:
+and refuses a bare fetch in these files, and a pin without a second copy, as told further below:
 
 - `.github/workflows/`, `.github/actions/` and `build/`, every file;
 - every Containerfile and Dockerfile (`Containerfile*`, `Dockerfile*`, `*.containerfile`, `*.dockerfile`) in the
@@ -149,6 +149,22 @@ reads it: `target/`, `build/` below the top, `.git/`, `.idea/`, `.dart_tool/`, `
 
 It also reads every pin a checkout holds, all but the definitions, which need a build, so a pin that names nothing is
 refused in a pull request and not first by the publish that copies it.
+
+It refuses a pinned file `downloads.yml` does not name, since `pinned-mirror` copies only what is named: the first
+outage of its host would break the build. It compares by the digest, never by the file alone, so a second pin in a
+named file is found too, and says how many pins it compared. It searches every file git tracks but documents (`*.md`,
+`*.adoc`, `doc/`, `docs/`), changelogs, tests' data (below `test/`, `tests/`, `testdata/` or `fixtures/`), the shared
+folder and the files under `exempt:`, for an https address beside a digest of 64 lower case hex digits:
+
+- a line `<url> <sha256>`, in any file;
+- a mapping with `url` and `sha256`, in a `.yml` or `.yaml` file;
+- `<name>Url` and `<name>Sha256Sum`, in a `.properties` file;
+- two constants whose names differ by the ending alone, `idea` and `idea_sha256` or `MUSL_URL` and `MUSL_SHA256`, in a
+  `.sh` or `.conf` file.
+
+**It does not see an address put together from variables**, as the shfmt of the `pinned-jdk` action, nor a constant in
+Java: such a host's entry keeps its `reason`. A YAML or properties file that holds an https address and a digest and
+cannot be parsed is refused.
 
 An empty set of searched files is a failure, not a pass, and so is a `check:` directory that holds nothing to search
 or does not exist; a directory whose only files are exempt holds something to search. Every finding is one line naming the file, the line and the command; the exit code is 1 when there

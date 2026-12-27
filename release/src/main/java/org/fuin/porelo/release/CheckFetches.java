@@ -16,7 +16,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * Refuses a bare fetch: a {@code curl}, {@code wget}, package install or update, or image pull that
  * does not go through the shared scripts, whose rule bounds it, retries it and gives it a second
- * source.
+ * source; and a pinned file {@code downloads.yml} does not name, which has no second copy.
  *
  * <p>What is searched, what is let through and how a command is told from a word that only names
  * one is in {@code doc/downloads-yml.md}. The search finds commands, never text: a word in a
@@ -151,11 +151,12 @@ public final class CheckFetches {
     public int check(Path root) {
         final Downloads downloads;
         final Path real;
+        final Downloads.Pins pins;
         try {
             downloads = Downloads.read(root);
             real = root.toRealPath();
             // A pin that names nothing would show only in the publish that copies it.
-            downloads.resolveUnbuilt(root);
+            pins = downloads.resolveUnbuilt(root);
         } catch (Stop stop) {
             err.println("::error::check-fetches: " + stop.getMessage());
             return stop.code();
@@ -272,7 +273,59 @@ public final class CheckFetches {
             }
         }
         out.println("check-fetches: " + searched + " files searched, " + found + " bare fetches");
-        return found == 0 ? CLEAN : Stop.REFUSED;
+        final int pinned = pins(real, files, exempt, pins);
+        return found == 0 ? pinned : Math.max(pinned, Stop.REFUSED);
+    }
+
+    // Each pin the repository holds is one downloads.yml names, by its digest: a second pin in a
+    // file it names is found too.
+    private int pins(Path real, List<String> files, Set<String> exempt, Downloads.Pins pins) {
+        final Set<String> named = new java.util.HashSet<>();
+        pins.files().forEach(pin -> named.add(pin.sha256()));
+        int compared = 0;
+        int unnamed = 0;
+        for (final String relative : files) {
+            if (relative.startsWith(SHARED)
+                    || exempt.contains(relative)
+                    || !HeldPins.searched(relative)) {
+                continue;
+            }
+            try {
+                final byte[] bytes = Files.readAllBytes(real.resolve(relative));
+                if (contains(bytes, (byte) 0)) {
+                    continue;
+                }
+                for (final HeldPins.Held held :
+                        HeldPins.in(relative, new String(bytes, StandardCharsets.UTF_8))) {
+                    compared++;
+                    if (!named.contains(held.sha256())) {
+                        unnamed++;
+                        err.println(
+                                "::error::"
+                                        + relative
+                                        + ":"
+                                        + held.line()
+                                        + ": downloads.yml names no pin with the digest of "
+                                        + held.url()
+                                        + ", so it has no second copy");
+                    }
+                }
+            } catch (IOException ex) {
+                err.println(
+                        "::error::check-fetches: cannot read " + relative + ": " + ex.getMessage());
+                return Stop.UNANSWERED;
+            } catch (Stop stop) {
+                err.println("::error::check-fetches: " + stop.getMessage());
+                return stop.code();
+            }
+        }
+        out.println(
+                "check-fetches: "
+                        + compared
+                        + " pins compared, "
+                        + unnamed
+                        + " not named in downloads.yml");
+        return unnamed == 0 ? CLEAN : Stop.REFUSED;
     }
 
     private static boolean contains(byte[] bytes, byte value) {

@@ -1,0 +1,2 @@
+title: "check-fetches refuses a pinned file `downloads.yml` does not name, by its digest, and says which file and line: a line `<url> <sha256>`, a YAML mapping, a properties file and two constants of a script."
+type: added

@@ -595,10 +595,11 @@ record Downloads(List<Host> hosts, List<String> check, List<Exempt> exempt) {
      * Reads every pin a checkout holds without a build: all but the built definitions'.
      *
      * @param root the repository
+     * @return the files and the images, in the order the hosts name them
      * @throws Stop refused as {@link #resolve(Path)} is
      */
-    void resolveUnbuilt(Path root) throws Stop {
-        resolve(root, ref -> !(ref instanceof Definition));
+    Pins resolveUnbuilt(Path root) throws Stop {
+        return resolve(root, ref -> !(ref instanceof Definition));
     }
 
     private Pins resolve(Path root, java.util.function.Predicate<PinRef> asked) throws Stop {

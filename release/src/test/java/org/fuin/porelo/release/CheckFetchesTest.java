@@ -613,4 +613,159 @@ class CheckFetchesTest {
                         "module/build/made.sh",
                         "node_modules/tool/run.sh");
     }
+
+    private static final String A = "a".repeat(64);
+
+    private static final String B = "b".repeat(64);
+
+    private static final String NONE = "hosts: []\n";
+
+    /** A downloads.yml that names one pin, by the text after {@code pins:}. */
+    private static String naming(String pin) {
+        return "hosts:\n  - host: example.org\n    kind: file\n    mechanism: pinned_fetch\n"
+                + "    pins:\n      - "
+                + pin
+                + "\n";
+    }
+
+    private void searchable() throws IOException {
+        write("build/step.sh", "echo marker\n");
+    }
+
+    // Prevents a pinned file without a second copy from being found only by the Build its host's
+    // outage breaks.
+    @Test
+    void refusesAPinDownloadsYmlDoesNotName() throws IOException {
+        searchable();
+        repository(NONE);
+        write("tool/pins/x", "https://example.org/x.json " + A + "\n");
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("tool/pins/x:1:").contains("https://example.org/x.json");
+
+        repository(naming("file: tool/pins/x"));
+        assertThat(check()).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8))
+                .contains("1 pins compared, 0 not named in downloads.yml");
+    }
+
+    // Prevents a second pin in a file whose first is named from passing by the file's name.
+    @Test
+    void comparesEachDigestAndNotTheFile() throws IOException {
+        searchable();
+        write(
+                "tool/pins/x",
+                "https://example.org/x.json " + A + "\nhttps://example.org/y.json " + B + "\n");
+        repository(naming("{url: 'https://example.org/x.json', sha256: " + A + "}"));
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("tool/pins/x:2:").doesNotContain("tool/pins/x:1:");
+    }
+
+    // Prevents a pin from passing because it is written as a mapping, a property or a constant.
+    @Test
+    void findsEachFormWithItsLine() throws IOException {
+        searchable();
+        repository(NONE);
+        write(
+                "tools.yml",
+                "tools:\n  - name: t\n    url: https://example.org/t\n    sha256: " + A + "\n");
+        write(
+                "wrapper.properties",
+                "distributionUrl=https\\://example.org/d.zip\ndistributionSha256Sum=" + A + "\n");
+        write("ci/prepare.sh", "idea=https://example.org/i.tar.gz\nidea_sha256=" + A + "\ncd /\n");
+        write(
+                "corpus/tools.conf",
+                "readonly TOOL_URL=\"https://example.org/t\"\nreadonly TOOL_SHA256='"
+                        + A
+                        + "' # x\n");
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors())
+                .contains(
+                        "tools.yml:4:",
+                        "wrapper.properties:2:",
+                        "ci/prepare.sh:2:",
+                        "corpus/tools.conf:2:");
+        assertThat(errors().lines()).hasSize(4);
+    }
+
+    // Prevents the wrong architecture's address from being named beside a digest.
+    @Test
+    void namesTheAddressNextToADigestSetTwice() throws IOException {
+        searchable();
+        repository(NONE);
+        write(
+                "ci/get.sh",
+                "case $1 in\nx)\n  tool=https://example.org/x86\n  tool_sha256="
+                        + A
+                        + "\n  ;;\na)\n  tool=https://example.org/arm\n  tool_sha256="
+                        + B
+                        + "\n  ;;\nesac\n");
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors().lines())
+                .hasSize(2)
+                .anyMatch(line -> line.contains(":4:") && line.contains("example.org/x86"))
+                .anyMatch(line -> line.contains(":8:") && line.contains("example.org/arm"));
+    }
+
+    // Prevents an example in a document, a test's data or an address of variables from being
+    // refused.
+    @Test
+    void letsThroughWhatIsNoPin() throws IOException {
+        searchable();
+        repository(NONE);
+        final String pin = "https://example.org/x.json " + A + "\n";
+        write("README.md", pin);
+        write("doc/pins.txt", pin);
+        write("CHANGELOG", pin);
+        write("module/src/test/resources/pins", pin);
+        write(".github/actions/porelo-fetch/list", pin);
+        write("ci/get.sh", "T_URL=https://example.org/$V/t\nT_SHA256=" + A + "\nother_sha256=" + B);
+
+        assertThat(check()).as(errors()).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8)).contains("0 pins compared");
+    }
+
+    // Prevents the reason in downloads.yml from being ignored for a pin.
+    @Test
+    void letsAnExemptFilesPinThrough() throws IOException {
+        searchable();
+        write("ci/get.sh", "idea=https://example.org/i\nidea_sha256=" + A + "\n");
+        repository(NONE + "exempt:\n  - {file: ci/get.sh, reason: no second copy by decision}\n");
+
+        assertThat(check()).as(errors()).isZero();
+    }
+
+    // Prevents a file that cannot be parsed from counting as one that holds no pin, and one without
+    // an address and a digest from turning a Build red.
+    @Test
+    void refusesAFileOfPinsItCannotParse() throws IOException {
+        searchable();
+        repository(NONE);
+        write("tools.yml", "sha256: [\n");
+        assertThat(check()).as(errors()).isZero();
+
+        write("tools.yml", "url: https://example.org/t\nsha256: " + A + "\nx: [\n");
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("tools.yml");
+    }
+
+    // Prevents a pin from passing because its address is merged in or shares its digest's line.
+    @Test
+    void findsAMergedMappingAndTwoConstantsOnOneLine() throws IOException {
+        searchable();
+        repository(NONE);
+        write(
+                "tools.yml",
+                "base: &base\n  url: https://example.org/a\ntool:\n  <<: *base\n  sha256: "
+                        + A
+                        + "\n");
+        write("ci/get.sh", "idea=https://example.org/i; idea_sha256=" + B + "\n");
+        write("ci/other.sh", "idea=https://example.org/i\nIDEA_sha256=" + B + "\n");
+
+        assertThat(check()).isEqualTo(Stop.REFUSED);
+        assertThat(errors()).contains("tools.yml:5:", "ci/get.sh:1:").doesNotContain("other.sh");
+    }
 }
