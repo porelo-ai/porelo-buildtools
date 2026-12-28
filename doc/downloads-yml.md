@@ -60,7 +60,8 @@ with `/`, never absolute, never `..`, and never a link that leads out.
 | `{definition: <module>}` or `{definition: <module>, file: <path>}` | The module's directory, `.` for the root module. Every artifact with a digest in the module's filtered agent definition (`porelo.release.definition` in its pom, under `target/classes`; or, for a module whose pom has no such property, the optional `file`, a path relative to the module that names the filtered definition itself, under the same path rules), read by the reader `check-pin` uses, so a pin an update workflow moved is copied as moved. The definition must be built first; otherwise the command is unanswered, never empty. |
 | `{url, sha256}` | The pin itself, only where no other file holds it (a constant in Java, for example). |
 
-A file name in an address must be what the mirror stores: `[A-Za-z0-9][A-Za-z0-9._+-]*`.
+A file name in an address must be what the mirror stores: `[A-Za-z0-9][A-Za-z0-9._~+-]*`. `pinned.sh` asks the mirror for
+no name with a `~`, says so, and takes such a file from its own address alone.
 
 ## Example
 

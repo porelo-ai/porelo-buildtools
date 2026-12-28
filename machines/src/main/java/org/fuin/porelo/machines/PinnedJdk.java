@@ -97,9 +97,9 @@ final class PinnedJdk {
          * @return the address, or null when that segment is no file name the mirror can hold
          */
         @Nullable URI of(String sha256, URI source) {
-            final String path = String.valueOf(source.getPath());
+            final String path = String.valueOf(source.getRawPath());
             final String name = path.substring(path.lastIndexOf('/') + 1);
-            if (!name.matches("[A-Za-z0-9][A-Za-z0-9._+-]*")) {
+            if (!name.matches("[A-Za-z0-9][A-Za-z0-9._~+-]*")) {
                 return null;
             }
             final String text = base.toString();

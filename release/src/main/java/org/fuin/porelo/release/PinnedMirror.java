@@ -29,8 +29,8 @@ final class PinnedMirror {
 
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
 
-    /** A file name the mirror holds: what {@code pinned.sh} and porelo-machines ask it for. */
-    private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+-]*");
+    /** A file name the mirror holds; {@code pinned.sh} asks it for none with a tilde. */
+    private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._~+-]*");
 
     /**
      * One pinned file.

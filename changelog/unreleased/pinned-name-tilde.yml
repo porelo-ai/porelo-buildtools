@@ -1,0 +1,2 @@
+title: "A pinned address whose file name holds a `~`, as a snapshot's version does, is taken: `check-fetches` passes it, the mirror holds the file, and porelo-machines asks for it there. A `~` at the name's start stays refused."
+type: fixed

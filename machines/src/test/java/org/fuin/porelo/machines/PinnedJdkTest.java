@@ -734,6 +734,38 @@ class PinnedJdkTest {
         assertThat(mirrored).as("the mirror once").hasValue(1);
     }
 
+    // Prevents an archive whose version holds a tilde from having no second source.
+    @Test
+    void theMirrorHoldsANameWithATildeInsideAndNoneThatStartsWithOne() {
+        final PinnedJdk.Mirror mirror =
+                new PinnedJdk.Mirror(
+                        MIRROR,
+                        (address, file) -> {
+                            throw new AssertionError(address);
+                        });
+
+        assertThat(mirror.of("a".repeat(64), URI.create("https://example.org/jdk-1~ea.2.zip")))
+                .isEqualTo(URI.create(MIRROR + "/pinned/" + "a".repeat(64) + "/jdk-1~ea.2.zip"));
+        assertThat(mirror.of("a".repeat(64), URI.create("https://example.org/~jdk.zip"))).isNull();
+    }
+
+    // Prevents the mirror from being asked for another name than the one its upload read from the
+    // same address.
+    @Test
+    void theMirrorIsNotAskedForANameTheAddressEscapes() {
+        final PinnedJdk.Mirror mirror =
+                new PinnedJdk.Mirror(
+                        MIRROR,
+                        (address, file) -> {
+                            throw new AssertionError(address);
+                        });
+
+        assertThat(mirror.of("a".repeat(64), URI.create("https://example.org/jdk-1%7Eea.zip")))
+                .isNull();
+        assertThat(mirror.of("a".repeat(64), URI.create("https://example.org/jdk%2Fea.zip")))
+                .isNull();
+    }
+
     // Prevents a mirror set to anything but an https address from being asked, and one turned off
     // from being asked all the same.
     @Test

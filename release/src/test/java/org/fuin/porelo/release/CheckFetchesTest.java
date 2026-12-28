@@ -15,6 +15,8 @@ import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * {@code check-fetches}: which commands are bare fetches, which files are searched, what passes.
@@ -144,6 +146,34 @@ class CheckFetchesTest {
 
         assertThat(check()).as(errors()).isEqualTo(Stop.REFUSED);
         assertThat(errors()).contains("distributionUrlX");
+    }
+
+    // Prevents a Build from being refused over a snapshot's file, whose version holds a tilde; at
+    // its start a shell would read one as somebody's home.
+    @ParameterizedTest
+    @CsvSource({"setup-0.5.2~snapshot.7.sh, true", "~setup.sh, false"})
+    void takesATildeOnlyInsideAPinsFileName(String name, boolean taken) throws IOException {
+        repository(
+                """
+                hosts:
+                  - host: example.org
+                    kind: file
+                    mechanism: pinned_fetch
+                    pins:
+                      - file: wrapper.properties
+                        url: distributionUrl
+                        sha256: distributionSha256Sum
+                """);
+        write(
+                "wrapper.properties",
+                "distributionUrl=https://example.org/"
+                        + name
+                        + "\ndistributionSha256Sum="
+                        + "a".repeat(64)
+                        + "\n");
+        write(".github/workflows/build.yml", "jobs: {}\n");
+
+        assertThat(check()).as(errors()).isEqualTo(taken ? 0 : Stop.REFUSED);
     }
 
     // Prevents a fetch hidden behind a prefix, a path, a pipe or a substitution.
