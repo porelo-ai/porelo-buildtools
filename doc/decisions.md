@@ -7,6 +7,7 @@ and what would change the answer.
 |---|---|---|
 | **Machines** | | |
 | A rented machine answers with its own key; a local one with any | a host key made per machine in its `user_data`, pinned by every connection to it; a local virtual machine accepts any key, its caller saying why | [entry](#a-rented-machine-answers-with-its-own-key-a-local-one-with-any) |
+| A leg's time counts from its machine | `porelo-machines acceptance` ends a leg `--for <minutes>` after its machine was there; the wait for one ends on its own and is named in the error | [Why](#a-legs-time-counts-from-its-machine) |
 | A sweep deletes by expiry, not by age | every server a lease creates is labelled `porelo-expires` from its job's time limit plus 15 minutes; `sweep` deletes only servers past it or without one, `--including-in-use` alone those within it, and `--older-than` is refused | [entry](#a-sweep-deletes-by-expiry-not-by-age) |
 | A pool VM goes back to its snapshot after each run | each pool VM holds one run account; given back with `sudo porelo-pool-give-back`, it is reverted to its base snapshot on the host before anyone rents it again | [entry](#a-pool-vm-goes-back-to-its-snapshot-after-each-run) |
 | A snapshot is built only from new inputs | a push builds a system's image only when the newest snapshot's `inputs` label, a hash of its pinned recipe, installer and code, differs; a dispatch always builds | [Why](#a-snapshot-is-built-only-from-new-inputs) |
@@ -30,6 +31,14 @@ behind it. **Why it stays:** only the operator uses this host, and answering at 
 libvirt bridge, which is the host itself or a guest on it. **What would change the answer:** a second person on the
 host, a local machine reached across a network the operator does not hold alone, or a local machine whose host key is
 made the way a rented one's is.
+
+## A leg's time counts from its machine
+
+`porelo-machines acceptance` ends a leg itself once `--for <minutes>` have passed since its machine was there. **Why:**
+a workflow step's `timeout-minutes` starts before the machine is asked for, so a long wait for a free one took the
+tests' time, and the build server ended the step before anything could say that it was the wait. Only the program knows
+when the machine is there. The step's own limit stays as a net above both, so it is the wait's 60 minutes longer. **What
+would change the answer:** a build server that lets a step start its limit later.
 
 ## A sweep deletes by expiry, not by age
 

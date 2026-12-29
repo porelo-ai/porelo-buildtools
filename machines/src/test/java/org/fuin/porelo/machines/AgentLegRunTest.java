@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +21,13 @@ class AgentLegRunTest {
     /** Each pass of the Cucumber suite: the address it ran against and what it added. */
     private final List<String> passes = new ArrayList<>();
 
+    /**
+     * What the watch was started with, each with how often a machine had been asked for by then.
+     */
+    private final List<String> watched = new ArrayList<>();
+
+    private int asked;
+
     private final Machines source =
             new Machines() {
 
@@ -30,6 +38,7 @@ class AgentLegRunTest {
 
                 @Override
                 public Lease acquireFromStock(Spec spec, String image) {
+                    asked++;
                     return machine.lease(spec);
                 }
 
@@ -68,7 +77,11 @@ class AgentLegRunTest {
                 machine,
                 (repository, lease, credential, added) ->
                         passes.add(lease.address() + " " + String.join(" ", added)),
-                env);
+                env,
+                (lease, limit) -> {
+                    watched.add(limit + " after " + asked + " machine at " + lease.address());
+                    return new Stopping(List.of(), () -> {}, code -> {}, () -> Thread.sleep(1000));
+                });
     }
 
     // Prevents the suite's credentials from reaching the machine's command line, where every
@@ -160,6 +173,29 @@ class AgentLegRunTest {
                                 + " -Dporelo.acceptance.parallelism=3"
                                 + " -Dcucumber.filter.tags=not @restart",
                         "192.0.2.7 -Dcucumber.filter.tags=@restart");
+    }
+
+    // Prevents the wait for a machine from taking the tests' time, and the limit a job names from
+    // being dropped.
+    @Test
+    void countsTheTimeTheJobNamedFromTheMachineBeingThere(@TempDir Path suite) throws IOException {
+        run(
+                new AgentLeg.Options(
+                        "ubuntu",
+                        Kind.AMD64,
+                        "https://packages.invalid",
+                        "porelo-agent-pi",
+                        null,
+                        null,
+                        false,
+                        suite,
+                        1,
+                        List.of(),
+                        "snapshots",
+                        Duration.ofMinutes(45)),
+                Map.of());
+
+        assertThat(watched).containsExactly("PT45M after 1 machine at 192.0.2.7");
     }
 
     // Prevents a single account's suite from being split into passes it does not need.

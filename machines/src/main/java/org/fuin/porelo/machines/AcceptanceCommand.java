@@ -157,7 +157,8 @@ final class AcceptanceCommand {
                         cucumber == null ? null : java.nio.file.Path.of(cucumber),
                         accounts,
                         override,
-                        from);
+                        from,
+                        limit);
         if (pool != null) {
             // The host's own pool: nothing is rented and no provider is asked, so no token either.
             final Credential credential =

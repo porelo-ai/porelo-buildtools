@@ -5,11 +5,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.function.LongSupplier;
+import org.jspecify.annotations.Nullable;
 
 /**
- * Ends a leg at once when the build that started it is cancelled: every process it started, and its
- * machine.
+ * Ends a leg at once when the build that started it is cancelled, or when its time is up: every
+ * process it started, and its machine.
  *
  * <p><strong>Two ways a cancel arrives, and the measured one is not a signal.</strong> A person at
  * a terminal presses Ctrl-C, and the whole foreground group, this JVM with it, gets SIGINT: a
@@ -17,6 +20,10 @@ import java.util.function.IntConsumer;
  * build: the shell ended, and the Maven, the leg and the suite below it went on running as orphans
  * until the runner killed them at the job's end, the suite driving its machine all the while. So
  * the leg also watches the processes that started it, and stops once one of them has gone.
+ *
+ * <p><strong>The time counts from the machine.</strong> A build server's own limit starts with the
+ * step, so a wait for a free machine takes it from the tests. This one starts when the leg holds
+ * its machine, and says that it was the tests that took too long.
  *
  * <p><strong>Stopping is ending what was started, then giving the machine back</strong>, the suite
  * first so that no further step reaches a machine about to be deleted. The cleanup a workflow runs
@@ -77,6 +84,9 @@ public final class Stopping implements AutoCloseable {
     /** The exit code of a leg that was cancelled, as a shell reports an end by SIGINT. */
     static final int CANCELLED = 130;
 
+    /** The exit code of a leg whose time was up, as {@code timeout} reports one. */
+    static final int TIME_UP = 124;
+
     /** How often the processes that started the leg are looked at. */
     static final Duration LOOK = Duration.ofSeconds(1);
 
@@ -106,11 +116,26 @@ public final class Stopping implements AutoCloseable {
      * @return What stops it; closing it ends the watch.
      */
     public static Stopping on(Lease lease) {
+        return on(lease, null);
+    }
+
+    /**
+     * Watches the processes that started this one and the leg's time, for a leg holding a machine.
+     *
+     * @param lease The machine to give back on a cancel or once the time is up.
+     * @param limit How long the leg may take from now, with the machine there, or {@code null} for
+     *     no limit.
+     * @return What stops it; closing it ends the watch.
+     */
+    public static Stopping on(Lease lease, @Nullable Duration limit) {
         return new Stopping(
                 ancestors().stream().map(WatchedProcess::of).toList(),
                 () -> stop(lease::close),
                 System::exit,
-                () -> Thread.sleep(LOOK.toMillis()));
+                () -> Thread.sleep(LOOK.toMillis()),
+                limit,
+                System::nanoTime,
+                Main.COMPLAIN);
     }
 
     /**
@@ -122,8 +147,31 @@ public final class Stopping implements AutoCloseable {
      * @param tick The pause between two looks at the watched processes.
      */
     Stopping(List<WatchedProcess> watched, Runnable stop, IntConsumer exit, Tick tick) {
+        this(watched, stop, exit, tick, null, System::nanoTime, message -> {});
+    }
+
+    /**
+     * Constructor with the leg's time as well.
+     *
+     * @param watched The processes whose end is a cancel.
+     * @param stop What stopping does, run once.
+     * @param exit How the leg ends after a stop it began itself.
+     * @param tick The pause between two looks.
+     * @param limit How long the leg may take from now, or {@code null} for no limit.
+     * @param nanos The clock the time is read from, which only moves forward.
+     * @param complain Where it is said that the time is up.
+     */
+    Stopping(
+            List<WatchedProcess> watched,
+            Runnable stop,
+            IntConsumer exit,
+            Tick tick,
+            @Nullable Duration limit,
+            LongSupplier nanos,
+            Consumer<String> complain) {
         this.stop = stop;
-        hook = new Thread(this::stopOnce, "stop the leg on a signal");
+        final long started = nanos.getAsLong();
+        hook = new Thread(() -> stopOnce(() -> {}, () -> {}), "stop the leg on a signal");
         Runtime.getRuntime().addShutdownHook(hook);
         watch =
                 Thread.ofPlatform()
@@ -142,8 +190,15 @@ public final class Stopping implements AutoCloseable {
                                                         "The process that started this leg ("
                                                                 + gone.get().pid()
                                                                 + ") has ended, as on a cancelled build: ending the suite and giving the machine back");
-                                                stopOnce();
-                                                exit.accept(CANCELLED);
+                                                stopOnce(() -> {}, () -> exit.accept(CANCELLED));
+                                                return;
+                                            }
+                                            if (limit != null
+                                                    && nanos.getAsLong() - started
+                                                            >= limit.toNanos()) {
+                                                stopOnce(
+                                                        () -> complain.accept(timeUp(limit)),
+                                                        () -> exit.accept(TIME_UP));
                                                 return;
                                             }
                                             tick.next();
@@ -184,17 +239,30 @@ public final class Stopping implements AutoCloseable {
         }
     }
 
-    private void stopOnce() {
+    /**
+     * Stops unless the leg has ended or stops already. The leg ends inside the stop: {@link
+     * #close()} waits for it, so the leg's own thread cannot end the JVM with success first.
+     */
+    private void stopOnce(Runnable why, Runnable end) {
         synchronized (this) {
             if (closed.get() || !stopping.compareAndSet(false, true)) {
                 return;
             }
         }
         try {
+            why.run();
             stop.run();
+            end.run();
         } finally {
             finished.countDown();
         }
+    }
+
+    private static String timeUp(Duration limit) {
+        return "the leg was not done "
+                + limit.toMinutes()
+                + " minutes after its machine was there, the time its job gives it; the wait for it is"
+                + " not counted. Ending the suite and giving the machine back.";
     }
 
     @Override

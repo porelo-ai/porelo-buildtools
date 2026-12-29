@@ -1,0 +1,2 @@
+title: "`porelo-machines acceptance` counts `--for <minutes>`, 60 by default, from the moment its machine is there, and then fails the leg and gives the machine back; the wait for a free machine no longer takes the tests' time. A wait that finds none ends as before, and its error says that it was the wait. A server's `porelo-expires` counts from its creation, no longer from the start of the wait. `Stopping.on` takes the same limit for a leg program of its own. A workflow raises the limit of the step around it by the 60 minutes of the wait."
+type: changed

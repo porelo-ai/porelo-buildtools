@@ -2,11 +2,14 @@ package org.fuin.porelo.machines;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -103,6 +106,88 @@ class StoppingTest {
         assertThat(exits)
                 .as("and the leg ends, saying it was cancelled")
                 .hasValue(Stopping.CANCELLED);
+    }
+
+    // Prevents tests that hang from holding a machine until it is swept, and a build that does not
+    // say why the leg ended.
+    @Test
+    void stopsOnceItsTimeIsUpAndSaysThatTheTestsTookIt() throws Exception {
+        final Looks looks = new Looks();
+        final AtomicLong now = new AtomicLong(-7);
+        final AtomicInteger stops = new AtomicInteger();
+        final AtomicInteger exits = new AtomicInteger(-1);
+        final CountDownLatch exited = new CountDownLatch(1);
+        final List<String> said = new CopyOnWriteArrayList<>();
+
+        try (Stopping stopping =
+                new Stopping(
+                        List.of(new Step()),
+                        stops::incrementAndGet,
+                        code -> {
+                            exits.set(code);
+                            exited.countDown();
+                        },
+                        looks,
+                        Duration.ofMinutes(45),
+                        now::get,
+                        said::add)) {
+            looks.first();
+            now.addAndGet(Duration.ofMinutes(45).toNanos() - 1);
+            looks.look();
+            assertThat(stops).as("nothing within the time").hasValue(0);
+            assertThat(said).as("and nothing said").isEmpty();
+
+            now.incrementAndGet();
+            looks.letLook();
+
+            assertThat(exited.await(5, TimeUnit.SECONDS)).as("the leg ends").isTrue();
+        }
+        assertThat(stops).as("the suite ended and the machine given back, once").hasValue(1);
+        assertThat(exits).as("the leg says its time was up").hasValue(Stopping.TIME_UP);
+        assertThat(said)
+                .as("the build names the tests and their time, not the wait")
+                .singleElement()
+                .asString()
+                .contains("45 minutes", "the wait for it is not counted");
+    }
+
+    // Prevents a leg whose time was up from passing because its own thread ended the JVM first.
+    @Test
+    @Timeout(30)
+    void aLegWhoseTimeIsUpEndsBeforeItsCloseReturns() throws Exception {
+        final CountDownLatch exiting = new CountDownLatch(1);
+        final CountDownLatch gone = new CountDownLatch(1);
+        final Stopping stopping =
+                new Stopping(
+                        List.of(),
+                        () -> {},
+                        code -> {
+                            exiting.countDown();
+                            try {
+                                gone.await();
+                            } catch (InterruptedException ex) {
+                                Thread.currentThread().interrupt();
+                            }
+                        },
+                        new Looks(),
+                        Duration.ZERO,
+                        System::nanoTime,
+                        message -> {});
+        assertThat(exiting.await(5, TimeUnit.SECONDS)).as("the leg ends").isTrue();
+
+        final Thread closing = Thread.ofPlatform().start(stopping::close);
+        while (closing.getState() != Thread.State.TIMED_WAITING
+                && closing.getState() != Thread.State.WAITING
+                && closing.getState() != Thread.State.TERMINATED) {
+            Thread.onSpinWait();
+        }
+        final Thread.State state = closing.getState();
+        gone.countDown();
+        closing.join(TimeUnit.SECONDS.toMillis(5));
+
+        assertThat(state)
+                .as("close waits while the leg ends with its failure")
+                .isNotEqualTo(Thread.State.TERMINATED);
     }
 
     // Prevents a leg that ended on its own from stopping a machine it no longer holds.

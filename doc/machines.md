@@ -59,3 +59,13 @@ Choices:
 - `--including-in-use` also deletes servers still within their time.
 
 A server's time comes from `--for <minutes>` on `snapshot`, `acceptance` and `lease`: 60 by default, at most 360.
+
+## The time a leg's tests have
+
+`acceptance` counts `--for <minutes>` from the moment its machine is there. A leg that is not done by then fails, gives
+its machine back and says so. The wait for a free machine is not counted: it ends after 60 minutes of its own, with an
+error that names the wait. On the host's pool it ends after `--for <minutes>`.
+
+A workflow's `timeout-minutes` starts before the wait, so a step that calls `acceptance` gets the longest wait (60
+minutes, on a pool those of `--for`), the minutes of `--for` and some 10 more; its job gets the time of its other steps
+on top.

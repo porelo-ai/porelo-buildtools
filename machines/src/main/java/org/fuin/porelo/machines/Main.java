@@ -134,7 +134,10 @@ public final class Main {
                   --for <minutes>        how long the job may hold the machine (default 60, at
                                          most 360): it is labelled porelo-expires with its
                                          creation plus that plus 15 minutes, and no sweep of
-                                         everyone's servers deletes it before then
+                                         everyone's servers deletes it before then. 'acceptance'
+                                         ends its leg that long after the machine was there; the
+                                         step around it needs the wait's time as well: up to 60
+                                         minutes, on a pool up to these minutes again
 
                   --pool <file>          take a run account of the host's local VM pool, as
                                          porelo-host's up wrote it, instead of renting a server;
@@ -173,7 +176,7 @@ public final class Main {
      * set: it made the annotations survive and a test assert on ambient state. A test passes its
      * own sink and prints nothing.
      */
-    private static final Consumer<String> COMPLAIN =
+    static final Consumer<String> COMPLAIN =
             message ->
                     System.err.println(
                             System.getenv("GITHUB_ACTIONS") == null

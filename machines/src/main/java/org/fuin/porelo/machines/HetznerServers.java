@@ -250,8 +250,6 @@ final class HetznerServers {
         final Map<String, Object> labels = new LinkedHashMap<>();
         labels.put("porelo", "ci");
         labels.put(RUN_LABEL, runId);
-        // Read here, at the request that starts the billing, so the time counts from creation.
-        labels.put(EXPIRES_LABEL, expiry(clock.instant().plus(timeLimit).plus(EXPIRY_MARGIN)));
         final Map<String, Object> body = new LinkedHashMap<>();
         body.put("name", spec.name());
         body.put("server_type", placement.type());
@@ -270,6 +268,8 @@ final class HetznerServers {
         body.put("user_data", userData(hostKey));
 
         for (int attempt = 1; attempt <= LIMIT_ATTEMPTS; attempt++) {
+            // Read at each request, so the time counts from creation and not from the wait's start.
+            labels.put(EXPIRES_LABEL, expiry(clock.instant().plus(timeLimit).plus(EXPIRY_MARGIN)));
             try {
                 return api.post("/servers", body);
             } catch (Api.ApiException ex) {
@@ -283,7 +283,7 @@ final class HetznerServers {
                 }
                 if (attempt == LIMIT_ATTEMPTS) {
                     throw new IOException(
-                            "the project was still at its server limit after "
+                            "the wait for a machine ended, no test ran: the project was still at its server limit after "
                                     + LIMIT_PATIENCE.toMinutes()
                                     + " minutes. Another "
                                     + "run is holding machines, or something leaked one: check with the "

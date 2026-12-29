@@ -2,6 +2,7 @@ package org.fuin.porelo.machines;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +70,8 @@ public final class AgentLeg {
      * @param accounts How many accounts run the scenarios beside each other; 1 runs them in order.
      * @param providerOverride Explicit types to try in order, or empty to select by kind.
      * @param channel Which channel Porelo is installed from: {@code snapshots} or {@code releases}.
+     * @param limit How long the leg may take once its machine is there; the wait for one is not
+     *     counted.
      */
     public record Options(
             String os,
@@ -81,7 +84,8 @@ public final class AgentLeg {
             @Nullable Path cucumber,
             int accounts,
             List<String> providerOverride,
-            String channel) {
+            String channel,
+            Duration limit) {
 
         /**
          * Refuses a channel the repository does not have.
@@ -90,6 +94,48 @@ public final class AgentLeg {
          */
         public Options {
             LegInstall.channel(channel);
+        }
+
+        /**
+         * Options for a leg with the time limit a job has unless it says otherwise.
+         *
+         * @param os The operating system.
+         * @param kind The capacity and lifecycle.
+         * @param artifactory The package repository.
+         * @param packageName The package to install.
+         * @param script The script, or null.
+         * @param candidate The candidate directory, or null.
+         * @param keep Whether to keep the machine.
+         * @param cucumber The scenarios, or null.
+         * @param accounts How many accounts run beside each other.
+         * @param providerOverride Explicit types to try in order, or empty to select by kind.
+         * @param channel The channel Porelo is installed from.
+         */
+        public Options(
+                String os,
+                Kind kind,
+                String artifactory,
+                String packageName,
+                @Nullable String script,
+                @Nullable Path candidate,
+                boolean keep,
+                @Nullable Path cucumber,
+                int accounts,
+                List<String> providerOverride,
+                String channel) {
+            this(
+                    os,
+                    kind,
+                    artifactory,
+                    packageName,
+                    script,
+                    candidate,
+                    keep,
+                    cucumber,
+                    accounts,
+                    providerOverride,
+                    channel,
+                    Machines.DEFAULT_TIME_LIMIT);
         }
 
         /**
@@ -181,7 +227,28 @@ public final class AgentLeg {
      */
     public static void run(Machines machines, Options options, Credential credential)
             throws IOException {
-        run(machines, options, credential, SshDialer.SSH, AgentLeg::cucumber, System.getenv());
+        run(
+                machines,
+                options,
+                credential,
+                SshDialer.SSH,
+                AgentLeg::cucumber,
+                System.getenv(),
+                Stopping::on);
+    }
+
+    /** Starts the watch that ends a leg, once its machine is there. */
+    @FunctionalInterface
+    interface Watch {
+
+        /**
+         * Starts it.
+         *
+         * @param lease The machine to give back.
+         * @param limit How long the leg may take from now.
+         * @return What ends the watch.
+         */
+        Stopping on(Lease lease, Duration limit);
     }
 
     /** Runs the agent's Cucumber suite from this end against the machine. */
@@ -211,6 +278,7 @@ public final class AgentLeg {
      * @param dialer How the machine's accounts are reached beside the lease's own connection.
      * @param cucumber How the Cucumber suite runs.
      * @param env The environment of this end, which the suite's credentials come from.
+     * @param watch What ends the leg on a cancel or once its time is up.
      * @throws IOException If any step fails, saying which.
      */
     static void run(
@@ -219,7 +287,8 @@ public final class AgentLeg {
             Credential credential,
             SshDialer dialer,
             AcceptanceSuite cucumber,
-            Map<String, String> env)
+            Map<String, String> env,
+            Watch watch)
             throws IOException {
         final String image = IMAGES.get(options.os());
         if (image == null) {
@@ -236,7 +305,7 @@ public final class AgentLeg {
                         options.accounts(),
                         options.providerOverride());
         try (Lease lease = machines.acquireFromStock(spec, image);
-                Stopping stopping = Stopping.on(lease)) {
+                Stopping stopping = watch.on(lease, options.limit())) {
             lease.awaitSsh();
 
             final String installs =

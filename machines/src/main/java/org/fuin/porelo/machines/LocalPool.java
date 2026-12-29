@@ -195,7 +195,7 @@ public final class LocalPool implements Machines {
             }
             if (waiting.now().isAfter(deadline)) {
                 throw new IOException(
-                        "All "
+                        "the wait for a machine ended, no test ran: all "
                                 + pool.size(spec.os())
                                 + " accounts of the local pool for '"
                                 + spec.os()

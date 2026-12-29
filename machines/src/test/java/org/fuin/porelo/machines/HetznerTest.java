@@ -107,6 +107,72 @@ class HetznerTest {
             }
         }
 
+        // Prevents a sweep from deleting a machine in use because the wait for it was counted.
+        @Test
+        void aServersTimeStartsAfterTheWaitForIt() throws IOException {
+            final Credential credential = Keys.generated();
+            final MovingClock clock = new MovingClock();
+            final java.time.Clock moving =
+                    new java.time.Clock() {
+                        @Override
+                        public java.time.ZoneId getZone() {
+                            return java.time.ZoneOffset.UTC;
+                        }
+
+                        @Override
+                        public java.time.Clock withZone(java.time.ZoneId zone) {
+                            return this;
+                        }
+
+                        @Override
+                        public java.time.Instant instant() {
+                            return clock.now();
+                        }
+                    };
+            final AtomicInteger attempts = new AtomicInteger();
+            final AtomicReference<String> sent = new AtomicReference<>();
+            try (StubApi stub =
+                    lookups()
+                            .answering(
+                                    "/ssh_keys?page=1&per_page=50",
+                                    keys(Fingerprint.md5(credential)))
+                            .answering(
+                                    "/servers",
+                                    exchange -> {
+                                        try {
+                                            sent.set(
+                                                    new String(
+                                                            exchange.getRequestBody()
+                                                                    .readAllBytes(),
+                                                            StandardCharsets.UTF_8));
+                                        } catch (IOException ex) {
+                                            throw new java.io.UncheckedIOException(ex);
+                                        }
+                                        return attempts.incrementAndGet() <= 100
+                                                ? new StubApi.Answer(
+                                                        403,
+                                                        "{\"error\":{\"code\":"
+                                                                + "\"resource_limit_exceeded\",\"message\":\"full\"}}")
+                                                : new StubApi.Answer(201, created());
+                                    })
+                            .answering(
+                                    "/servers/77",
+                                    exchange ->
+                                            new StubApi.Answer(
+                                                    200,
+                                                    "{\"action\":{\"id\":5,\"status\":\"success\"}}"))) {
+                Hetzner.against(stub.base(), "run-1", clock)
+                        .at(moving)
+                        .acquire(spec(credential))
+                        .close();
+            }
+            assertThat(
+                            Values.object(Values.object(Json.parse(sent.get())), "labels")
+                                    .get("porelo-expires"))
+                    .as("50 minutes of waiting, then the job's 60 and the margin of 15")
+                    .isEqualTo("20261112T0205Z");
+        }
+
         @Test
         void createsTheServerWithAnIpv4AddressAndNoIpv6One() throws IOException {
             // The project may hold 16 primary IPs, and a server made with both kinds takes two: 8
@@ -291,7 +357,8 @@ class HetznerTest {
                                         Hetzner.against(stub.base(), "run-1", clock)
                                                 .acquire(spec(credential)))
                         .isInstanceOf(IOException.class)
-                        .hasMessageContaining("after 60 minutes");
+                        .hasMessageContaining("after 60 minutes")
+                        .hasMessageContaining("the wait for a machine ended, no test ran");
                 assertThat(clock.sleeps)
                         .as("30 seconds between attempts, none after the last")
                         .hasSize(119)

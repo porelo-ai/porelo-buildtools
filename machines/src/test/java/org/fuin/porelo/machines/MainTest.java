@@ -133,7 +133,15 @@ class MainTest {
         final List<AgentLeg.Options> seen = new ArrayList<>();
         AcceptanceCommand.run(
                 new String[] {
-                    "acceptance", "--package", "porelo-agent", "--cucumber", ".", "--accounts", "4"
+                    "acceptance",
+                    "--package",
+                    "porelo-agent",
+                    "--cucumber",
+                    ".",
+                    "--accounts",
+                    "4",
+                    "--for",
+                    "45"
                 },
                 QUIET,
                 Map.of(Environment.SSH_KEY, "test key"),
@@ -143,6 +151,9 @@ class MainTest {
                 .as("several accounts need build capacity")
                 .isEqualTo(Kind.AMD64_BUILD);
         assertThat(seen.getFirst().accounts()).as("the account count reaches the leg").isEqualTo(4);
+        assertThat(seen.getFirst().limit())
+                .as("the time limit reaches the leg, which counts it")
+                .isEqualTo(Duration.ofMinutes(45));
     }
 
     @Test

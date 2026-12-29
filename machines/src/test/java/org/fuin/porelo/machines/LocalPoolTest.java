@@ -51,7 +51,8 @@ class LocalPoolTest {
             assertThatThrownBy(() -> pool.acquire(spec()))
                     .as("a fifth run on four accounts must not share one")
                     .isInstanceOf(IOException.class)
-                    .hasMessageContaining("All 4 accounts")
+                    .hasMessageContaining(
+                            "the wait for a machine ended, no test ran: all 4 accounts")
                     .hasMessageContaining("'ubuntu'");
             assertThat(clock.slept())
                     .as("it waits for an account before it refuses")
