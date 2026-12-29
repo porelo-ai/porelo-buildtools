@@ -9,7 +9,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Optional;
 import org.cyclonedx.model.Bom;
 import org.cyclonedx.model.Component;
@@ -161,7 +160,7 @@ class AddFetchedCliTest {
     }
 
     @Test
-    void theNameRecordedIsTheOneCompareBillsPairsAnUpdateBy() throws IOException {
+    void aNewerFetchedCliIsNoNewComponentForCompareBills() throws IOException {
         final Path published = bill(CompareBillsTest.bill(lib()));
         add(
                 published,
@@ -174,14 +173,11 @@ class AddFetchedCliTest {
         final int code =
                 new CompareBills(
                                 stream(out), stream(err), (address, headers) -> Optional.of(before))
-                        .compare(
-                                built,
-                                URI.create("https://repo.example/bom.json"),
-                                List.of("claude-code"));
+                        .compare(built, URI.create("https://repo.example/bom.json"));
 
         assertThat(code).as(report()).isEqualTo(CompareBills.PUBLISH);
         assertThat(out.toString(StandardCharsets.UTF_8))
-                .contains("moved     claude-code 2.1.236 -> 2.1.267");
+                .contains("moved     pkg:generic/claude-code 2.1.236 -> 2.1.267");
     }
 
     private int add(Path bill, Path definition, String name) {

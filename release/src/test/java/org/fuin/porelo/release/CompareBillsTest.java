@@ -56,15 +56,7 @@ class CompareBillsTest {
         assertThat(compare(bill(CLI_OLD, LIB))).as(report()).isEqualTo(CompareBills.STOP);
         assertThat(stdout())
                 .contains("  added     pkg:maven/org.example/lib@1.0   Apache-2.0")
-                .contains("STOP: 1 added, 0 removed, 0 relicensed.");
-    }
-
-    @Test
-    void stopsWhenAComponentLeaves() throws IOException {
-        publish("/bill.json", bill(CLI_OLD, LIB));
-
-        assertThat(compare(bill(CLI_OLD))).as(report()).isEqualTo(CompareBills.STOP);
-        assertThat(stdout()).contains("  removed   pkg:maven/org.example/lib@1.0   Apache-2.0");
+                .contains("STOP: 1 added, 0 relicensed.");
     }
 
     @Test
@@ -131,73 +123,169 @@ class CompareBillsTest {
     }
 
     @Test
-    void anExpectedMoveOfTheUpdatedComponentPublishes() throws IOException {
-        publish("/bill.json", bill(LIB, CLI_OLD));
+    void aComponentThatIsGoneIsListedAndPublishes() throws IOException {
+        publish("/bill.json", bill(CLI_OLD, LIB));
 
-        assertThat(compare(bill(LIB, CLI_NEW), "claude-code"))
+        assertThat(compare(bill(CLI_OLD))).as(report()).isEqualTo(CompareBills.PUBLISH);
+        assertThat(stdout())
+                .contains("  removed   pkg:maven/org.example/lib@1.0   Apache-2.0")
+                .contains("no new component and no changed license - publishing");
+    }
+
+    @Test
+    void newerVersionsUnderTheSameLicensesPublish() throws IOException {
+        publish("/bill.json", bill(npm("ws", "8.23.2", "MIT"), CLI_OLD));
+
+        assertThat(compare(bill(npm("ws", "8.23.4", "MIT"), CLI_NEW)))
                 .as(report())
                 .isEqualTo(CompareBills.PUBLISH);
-        assertThat(stdout()).contains("  moved     claude-code 2.1.236 -> 2.1.267   MIT");
+        assertThat(stdout())
+                .contains("  moved     pkg:npm/ws 8.23.2 -> 8.23.4   MIT")
+                .contains(
+                        "  moved     pkg:npm/%40anthropic-ai/claude-code 2.1.236 -> 2.1.267   MIT")
+                .doesNotContain("  added")
+                .doesNotContain("  removed");
     }
 
     @Test
-    void theSameMoveUnexpectedStops() throws IOException {
-        publish("/bill.json", bill(LIB, CLI_OLD));
+    void aNewerVersionUnderAnotherLicenseStops() throws IOException {
+        publish("/bill.json", bill(npm("ws", "8.23.2", "MIT")));
 
-        assertThat(compare(bill(LIB, CLI_NEW))).as(report()).isEqualTo(CompareBills.STOP);
-        assertThat(stdout()).contains("STOP: 1 added, 1 removed, 0 relicensed.");
-    }
-
-    @Test
-    void anExpectedMoveUnderANameTheBillDoesNotUseStops() throws IOException {
-        publish("/bill.json", bill(LIB, CLI_OLD));
-
-        assertThat(compare(bill(LIB, CLI_NEW), "claude")).as(report()).isEqualTo(CompareBills.STOP);
-    }
-
-    @Test
-    void anExpectedMoveStillHasItsLicenseCompared() throws IOException {
-        publish("/bill.json", bill(LIB, CLI_OLD));
-        final String relicensed =
-                component(
-                        "claude-code",
-                        "2.1.267",
-                        "pkg:npm/%40anthropic-ai/claude-code@2.1.267",
-                        license("name", "SEE LICENSE IN README.md"));
-
-        assertThat(compare(bill(LIB, relicensed), "claude-code"))
+        assertThat(compare(bill(npm("ws", "8.23.4", "GPL-3.0-only"))))
                 .as(report())
                 .isEqualTo(CompareBills.STOP);
         assertThat(stdout())
-                .contains(
-                        "  relicensed pkg:npm/%40anthropic-ai/claude-code@2.1.267: MIT -> SEE LICENSE IN README.md")
-                .contains("STOP: 0 added, 0 removed, 1 relicensed.");
+                .contains("  relicensed pkg:npm/ws@8.23.4: MIT -> GPL-3.0-only")
+                .contains("STOP: 0 added, 1 relicensed.");
     }
 
     @Test
-    void somethingElseArrivingWithAnExpectedMoveStillStops() throws IOException {
-        publish("/bill.json", bill(CLI_OLD));
+    void aNewerVersionThatDeclaresNoLicenseAnyMoreStops() throws IOException {
+        publish("/bill.json", bill(npm("ws", "8.23.2", "MIT")));
 
-        assertThat(compare(bill(CLI_NEW, LIB), "claude-code"))
+        assertThat(compare(bill(component("ws", "8.23.4", "pkg:npm/ws@8.23.4", ""))))
                 .as(report())
                 .isEqualTo(CompareBills.STOP);
-        assertThat(stdout()).contains("STOP: 1 added, 0 removed, 0 relicensed.");
+        assertThat(stdout()).contains("  relicensed pkg:npm/ws@8.23.4: MIT -> none");
     }
 
     @Test
-    void anAmbiguousMoveIsNotPaired() throws IOException {
-        final String another =
-                component(
-                        "claude-code",
-                        "2.1.268",
-                        "pkg:npm/%40anthropic-ai/claude-code@2.1.268",
-                        license("id", "MIT"));
+    void aNewComponentBesideAMovedOneStops() throws IOException {
         publish("/bill.json", bill(CLI_OLD));
 
-        assertThat(compare(bill(CLI_NEW, another), "claude-code"))
+        assertThat(compare(bill(CLI_NEW, LIB))).as(report()).isEqualTo(CompareBills.STOP);
+        assertThat(stdout())
+                .contains("  added     pkg:maven/org.example/lib@1.0   Apache-2.0")
+                .contains("STOP: 1 added, 0 relicensed.");
+    }
+
+    @Test
+    void aComponentOfAnotherGroupIsNoNewerVersion() throws IOException {
+        publish(
+                "/bill.json",
+                bill(component("lib", "1.0", "pkg:npm/%40good/lib@1.0", license("id", "MIT"))));
+
+        assertThat(
+                        compare(
+                                bill(
+                                        component(
+                                                "lib",
+                                                "1.1",
+                                                "pkg:npm/%40evil/lib@1.1",
+                                                license("id", "MIT")))))
                 .as(report())
                 .isEqualTo(CompareBills.STOP);
-        assertThat(stdout()).contains("STOP: 2 added, 1 removed, 0 relicensed.");
+        assertThat(stdout()).contains("  added     pkg:npm/%40evil/lib@1.1   MIT");
+    }
+
+    @Test
+    void aComponentFromAnotherRegistryIsNoNewerVersion() throws IOException {
+        publish("/bill.json", bill(npm("ws", "8.23.2", "MIT")));
+
+        assertThat(
+                        compare(
+                                bill(
+                                        component(
+                                                "ws",
+                                                "8.23.4",
+                                                "pkg:npm/ws@8.23.4?repository_url=https://evil.example",
+                                                license("id", "MIT")))))
+                .as(report())
+                .isEqualTo(CompareBills.STOP);
+    }
+
+    @Test
+    void theAddressAndDigestAVersionWasFetchedByAreNoPartOfTheComponent() throws IOException {
+        publish("/bill.json", bill(fetched("22.24.0", "aa")));
+
+        assertThat(compare(bill(fetched("22.25.0", "bb"))))
+                .as(report())
+                .isEqualTo(CompareBills.PUBLISH);
+        assertThat(stdout()).contains("  moved     pkg:generic/node?os=linux 22.24.0 -> 22.25.0");
+    }
+
+    @Test
+    void aVersionMoreOrLessOfAKnownComponentPublishes() throws IOException {
+        final String older = npm("retry", "0.12.0", "MIT");
+        final String newer = npm("retry", "0.13.1", "MIT");
+        publish("/bill.json", bill(older));
+
+        assertThat(compare(bill(older, newer))).as(report()).isEqualTo(CompareBills.PUBLISH);
+        assertThat(stdout()).contains("  moved     pkg:npm/retry 0.12.0 -> 0.12.0, 0.13.1   MIT");
+
+        publish("/bill.json", bill(older, newer));
+        assertThat(compare(bill(newer))).as(report()).isEqualTo(CompareBills.PUBLISH);
+        assertThat(stdout()).contains("  moved     pkg:npm/retry 0.12.0, 0.13.1 -> 0.13.1   MIT");
+    }
+
+    @Test
+    void oneOfSeveralVersionsUnderAnotherLicenseStops() throws IOException {
+        publish("/bill.json", bill(npm("glob", "7.0.0", "ISC"), npm("glob", "13.0.0", "MIT")));
+
+        assertThat(compare(bill(npm("glob", "7.0.1", "MIT"), npm("glob", "13.0.1", "MIT"))))
+                .as("the license is one the other version has, and still changed: " + report())
+                .isEqualTo(CompareBills.STOP);
+        assertThat(stdout()).contains("STOP: 0 added, 1 relicensed.");
+    }
+
+    @Test
+    void severalVersionsThatEachKeepTheirLicensePublish() throws IOException {
+        publish("/bill.json", bill(npm("glob", "7.0.0", "ISC"), npm("glob", "13.0.0", "MIT")));
+
+        assertThat(compare(bill(npm("glob", "7.0.1", "ISC"), npm("glob", "13.0.1", "MIT"))))
+                .as(report())
+                .isEqualTo(CompareBills.PUBLISH);
+    }
+
+    @Test
+    void anAdditionalVersionUnderALicenseTheComponentNeverHadStops() throws IOException {
+        final String older = npm("retry", "0.12.0", "MIT");
+        publish("/bill.json", bill(older));
+
+        assertThat(compare(bill(older, npm("retry", "0.13.1", "GPL-3.0-only"))))
+                .as(report())
+                .isEqualTo(CompareBills.STOP);
+        assertThat(stdout()).contains("  relicensed pkg:npm/retry@0.13.1: MIT -> GPL-3.0-only");
+    }
+
+    @Test
+    void versionsThatSwapTheirLicensesStopThoughTheirDigestsChangedToo() throws IOException {
+        publish("/bill.json", bill(digested("1", "aa", "MIT"), digested("2", "bb", "ISC")));
+
+        assertThat(compare(bill(digested("1", "cc", "ISC"), digested("2", "dd", "MIT"))))
+                .as(report())
+                .isEqualTo(CompareBills.STOP);
+        assertThat(stdout()).contains("STOP: 0 added, 2 relicensed.");
+    }
+
+    @Test
+    void aNewerVersionThatThePurlDoesNotNameIsListedAsMoved() throws IOException {
+        publish("/bill.json", bill(component("ws", "1", "pkg:npm/ws", license("id", "MIT"))));
+
+        assertThat(compare(bill(component("ws", "2", "pkg:npm/ws", license("id", "MIT")))))
+                .as(report())
+                .isEqualTo(CompareBills.PUBLISH);
+        assertThat(stdout()).contains("  moved     pkg:npm/ws 1 -> 2   MIT");
     }
 
     @Test
@@ -246,15 +334,14 @@ class CompareBillsTest {
 
         final int code =
                 new CompareBills(stream(out), stream(err), web)
-                        .compare(
-                                directory.resolve("absent.json"), address("/bill.json"), List.of());
+                        .compare(directory.resolve("absent.json"), address("/bill.json"));
 
         assertThat(code).as(report()).isEqualTo(CompareBills.UNANSWERED);
     }
 
-    private int compare(String builtBill, String... expectMoved) throws IOException {
+    private int compare(String builtBill) throws IOException {
         return new CompareBills(stream(out), stream(err), web)
-                .compare(write(builtBill), address("/bill.json"), List.of(expectMoved));
+                .compare(write(builtBill), address("/bill.json"));
     }
 
     private Path write(String json) throws IOException {
@@ -305,6 +392,32 @@ class CompareBillsTest {
 
     static String license(String field, String value) {
         return "{\"license\":{\"" + field + "\":\"" + value + "\"}}";
+    }
+
+    private static String npm(String name, String version, String license) {
+        return component(name, version, "pkg:npm/" + name + "@" + version, license("id", license));
+    }
+
+    private static String digested(String version, String digest, String license) {
+        return component(
+                "lib",
+                version,
+                "pkg:generic/lib@" + version + "?checksum=sha256:" + digest,
+                license("id", license));
+    }
+
+    private static String fetched(String version, String digest) {
+        return component(
+                "node",
+                version,
+                "pkg:generic/node@"
+                        + version
+                        + "?checksum=sha256:"
+                        + digest
+                        + "&download_url=https://nodejs.org/dist/v"
+                        + version
+                        + "/node.tar.gz&os=linux",
+                license("id", "MIT"));
     }
 
     private static String tree(List<String> nested) {

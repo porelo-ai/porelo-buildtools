@@ -46,7 +46,8 @@ public final class AddFetchedCli {
      *
      * @param bill the package's bill, rewritten with the CLI added
      * @param definition the filtered agent definition
-     * @param name the component name - what {@code compare-bills --expect-moved} must be given
+     * @param name the component name, the same in every version, so {@code compare-bills} knows it
+     *     again
      * @return {@link #DONE} or {@link #FAILED}
      */
     public int add(Path bill, Path definition, String name) {
@@ -60,7 +61,8 @@ public final class AddFetchedCli {
      *
      * @param bill the package's bill, rewritten with the artifact added
      * @param definition the filtered agent definition
-     * @param name the component name - what {@code compare-bills --expect-moved} must be given
+     * @param name the component name, the same in every version, so {@code compare-bills} knows it
+     *     again
      * @param sha256 the digest of the artifact to record, or null when the definition pins one
      * @return {@link #DONE} or {@link #FAILED}
      */

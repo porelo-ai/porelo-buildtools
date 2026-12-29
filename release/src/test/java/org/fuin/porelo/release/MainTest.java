@@ -168,22 +168,6 @@ class MainTest {
     }
 
     @Test
-    void takesExpectedMovesInBothSpellings() throws IOException {
-        final String built = built();
-
-        assertThat(
-                        run(
-                                "compare-bills",
-                                "--expect-moved",
-                                "a",
-                                built,
-                                "http://x.invalid/b",
-                                "--expect-moved=b"))
-                .isEqualTo(0);
-        assertThat(asked).hasSize(1);
-    }
-
-    @Test
     void passesThePinAndTheAgeThrough() throws IOException {
         final java.util.Map<String, String> properties = new java.util.LinkedHashMap<>();
         properties.put("pin.fd.version", "10.5.0");

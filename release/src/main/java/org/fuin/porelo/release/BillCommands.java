@@ -22,15 +22,9 @@ final class BillCommands {
     static int compareBills(List<String> args, Invocation call) {
         final PrintStream err = call.err();
         final List<String> positional = new ArrayList<>();
-        final List<String> expectMoved = new ArrayList<>();
-        for (int i = 0; i < args.size(); i++) {
-            final String arg = args.get(i);
-            if ("--expect-moved".equals(arg) && i + 1 < args.size()) {
-                expectMoved.add(args.get(++i));
-            } else if (arg.startsWith("--expect-moved=")) {
-                expectMoved.add(arg.substring("--expect-moved=".length()));
-            } else if (arg.startsWith("--")) {
-                return compareUsage(err, "unknown or incomplete option '" + arg + "'");
+        for (final String arg : args) {
+            if (arg.startsWith("--")) {
+                return compareUsage(err, "unknown option '" + arg + "'");
             } else {
                 positional.add(arg);
             }
@@ -49,13 +43,12 @@ final class BillCommands {
             return compareUsage(err, "not a URL: " + positional.get(1));
         }
         return new CompareBills(call.out(), err, call.web())
-                .compare(Path.of(positional.get(0)), address, expectMoved);
+                .compare(Path.of(positional.get(0)), address);
     }
 
     private static int compareUsage(PrintStream err, String problem) {
         err.println("compare-bills: " + problem);
-        err.println(
-                "usage: compare-bills <built.cdx.json> <published-url> [--expect-moved NAME]...");
+        err.println("usage: compare-bills <built.cdx.json> <published-url>");
         err.println("exit 0 publish, 1 a person must look, 2 the comparison could not be made");
         return CompareBills.UNANSWERED;
     }

@@ -6,20 +6,24 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import org.cyclonedx.model.Component;
 
 /**
  * Compares a freshly built bill with the published one, and says whether publishing may proceed
  * without a person.
  *
- * <p>Two things are not an update job's to decide: the set of third-party components changed, or a
- * license did. Exit codes: {@link #PUBLISH}, {@link #STOP}, {@link #UNANSWERED}.
+ * <p>Two things are not an update job's to decide: a third-party component that was not there
+ * before, and a changed license. A known component in another version, or one that is gone, is only
+ * listed. Exit codes: {@link #PUBLISH}, {@link #STOP}, {@link #UNANSWERED}.
  */
 public final class CompareBills {
 
@@ -56,10 +60,9 @@ public final class CompareBills {
      *
      * @param built the bill this build wrote
      * @param address where the last published bill lives
-     * @param expectMoved component names this run is updating, allowed to change version
      * @return {@link #PUBLISH}, {@link #STOP} or {@link #UNANSWERED}
      */
-    public int compare(Path built, URI address, List<String> expectMoved) {
+    public int compare(Path built, URI address) {
         final Bill now;
         try {
             now = Bill.read(Files.readAllBytes(built));
@@ -83,133 +86,155 @@ public final class CompareBills {
             return unanswered(
                     "could not read the published bill - " + address + ": " + ex.getMessage());
         }
-        return report(now.components(), before.components(), expectMoved);
+        return report(now.components(), before.components());
     }
 
-    private int report(
-            Map<String, Component> built,
-            Map<String, Component> published,
-            List<String> expectMoved) {
-        final List<String> added = new ArrayList<>(new TreeSet<>(difference(built, published)));
-        final List<String> removed = new ArrayList<>(new TreeSet<>(difference(published, built)));
-        final List<Move> moved = pairMoves(expectMoved, built, published, added, removed);
+    private int report(Map<String, Component> built, Map<String, Component> published) {
+        final Map<String, List<Component>> now = byName(built);
+        final Map<String, List<Component>> before = byName(published);
+        final List<String> moved = new ArrayList<>();
+        final List<String> added = new ArrayList<>();
+        final List<String> removed = new ArrayList<>();
+        final List<String> relicensed = new ArrayList<>();
 
-        final List<Relicensed> relicensed = new ArrayList<>();
-        for (final String key : new TreeSet<>(built.keySet())) {
-            if (published.containsKey(key)) {
-                relicensed(key, in(published, key), in(built, key)).ifPresent(relicensed::add);
-            }
-        }
-        // Reported by the key it arrived as, so the line names the version a reader would look at.
-        for (final Move move : moved) {
-            relicensed(move.to(), in(published, move.from()), in(built, move.to()))
-                    .ifPresent(relicensed::add);
-        }
+        now.forEach(
+                (name, versions) -> {
+                    final List<Component> old = before.getOrDefault(name, List.of());
+                    if (old.isEmpty()) {
+                        versions.forEach(one -> added.add(line(one)));
+                        return;
+                    }
+                    if (!versions(old).equals(versions(versions))
+                            || !identities(old).equals(identities(versions))) {
+                        moved.add(
+                                name
+                                        + " "
+                                        + String.join(", ", versions(old))
+                                        + " -> "
+                                        + String.join(", ", versions(versions))
+                                        + "   "
+                                        + shown(licenses(versions)));
+                    }
+                    relicensed.addAll(relicensed(old, versions));
+                });
+        before.forEach(
+                (name, versions) -> {
+                    if (!now.containsKey(name)) {
+                        versions.forEach(one -> removed.add(line(one)));
+                    }
+                });
 
-        for (final Move move : moved) {
-            final Component was = in(published, move.from());
-            final Component is = in(built, move.to());
-            out.println(
-                    "  moved     "
-                            + was.getName()
-                            + " "
-                            + was.getVersion()
-                            + " -> "
-                            + is.getVersion()
-                            + "   "
-                            + shown(Bill.licenses(is)));
-        }
-        // The license goes on the line: an added component's has been compared with nothing.
-        for (final String key : added) {
-            out.println("  added     " + key + "   " + shown(Bill.licenses(in(built, key))));
-        }
-        for (final String key : removed) {
-            out.println("  removed   " + key + "   " + shown(Bill.licenses(in(published, key))));
-        }
-        for (final Relicensed change : relicensed) {
-            out.println(
-                    "  relicensed "
-                            + change.key()
-                            + ": "
-                            + listed(change.before())
-                            + " -> "
-                            + listed(change.after()));
-        }
+        moved.forEach(line -> out.println("  moved     " + line));
+        added.forEach(line -> out.println("  added     " + line));
+        removed.forEach(line -> out.println("  removed   " + line));
+        relicensed.forEach(line -> out.println("  relicensed " + line));
 
-        if (added.isEmpty() && removed.isEmpty() && relicensed.isEmpty()) {
+        if (!added.isEmpty() || !relicensed.isEmpty()) {
+            out.println();
+            out.println("STOP: " + added.size() + " added, " + relicensed.size() + " relicensed.");
             out.println(
-                    "the same " + built.size() + " components, unchanged licenses - publishing");
-            return PUBLISH;
+                    "New third-party code or a changed license is not something to decide automatically.");
+            return STOP;
         }
-        out.println();
         out.println(
-                "STOP: "
-                        + added.size()
-                        + " added, "
-                        + removed.size()
-                        + " removed, "
-                        + relicensed.size()
-                        + " relicensed.");
-        out.println(
-                "New third-party code or a changed license is not something to decide automatically.");
-        return STOP;
+                moved.isEmpty() && removed.isEmpty()
+                        ? "the same "
+                                + built.size()
+                                + " components, unchanged licenses - publishing"
+                        : "no new component and no changed license - publishing");
+        return PUBLISH;
     }
 
     /**
-     * Returns the component a map holds under a key taken from that same map.
+     * Finds the versions of one component whose license is not the one it had.
      *
-     * @param components The bill's components by key.
-     * @param key A key it holds.
-     * @return The component.
+     * <p>A version that arrived takes the place of one that left under the same license. Where one
+     * left under another, the license changed, even to one a further version has; where none is
+     * left over, the version is an additional one and may have any license the component had.
      */
-    private static Component in(Map<String, Component> components, String key) {
-        return java.util.Objects.requireNonNull(components.get(key), () -> "no component " + key);
-    }
-
-    /**
-     * Takes the component this run is deliberately updating out of the added and removed sets.
-     *
-     * <p>Its version is in its purl, so an update reads as one removed and one added and would stop
-     * every update. Only an unambiguous pair moves - exactly one of each carrying that name - and
-     * its license is still compared.
-     */
-    static List<Move> pairMoves(
-            List<String> expected,
-            Map<String, Component> built,
-            Map<String, Component> published,
-            List<String> added,
-            List<String> removed) {
-        final List<Move> moved = new ArrayList<>();
-        for (final String name : expected) {
-            final List<String> arrived =
-                    added.stream().filter(key -> name.equals(in(built, key).getName())).toList();
-            final List<String> left =
-                    removed.stream()
-                            .filter(key -> name.equals(in(published, key).getName()))
+    private static List<String> relicensed(List<Component> before, List<Component> now) {
+        final List<Component> replaced = new ArrayList<>(before);
+        final List<Component> arrived = new ArrayList<>();
+        final List<String> changed = new ArrayList<>();
+        for (final Component is : now) {
+            // By version, not by purl: a digest in it may have changed along with the license.
+            final List<Component> same =
+                    replaced.stream()
+                            .filter(was -> Objects.equals(was.getVersion(), is.getVersion()))
                             .toList();
-            if (arrived.size() != 1 || left.size() != 1) {
+            if (same.isEmpty()) {
+                arrived.add(is);
                 continue;
             }
-            added.remove(arrived.getFirst());
-            removed.remove(left.getFirst());
-            moved.add(new Move(left.getFirst(), arrived.getFirst()));
+            final Optional<Component> kept = withLicenseOf(is, same);
+            replaced.remove(kept.orElse(same.getFirst()));
+            if (kept.isEmpty()) {
+                changed.add(change(is, same));
+            }
         }
-        return moved;
+        arrived.removeIf(
+                is -> {
+                    final Optional<Component> same = withLicenseOf(is, replaced);
+                    same.ifPresent(replaced::remove);
+                    return same.isPresent();
+                });
+        for (final Component is : arrived) {
+            if (!replaced.isEmpty()) {
+                changed.add(change(is, replaced));
+            } else if (withLicenseOf(is, before).isEmpty()) {
+                changed.add(change(is, before));
+            }
+        }
+        return changed;
     }
 
-    private static Optional<Relicensed> relicensed(String key, Component was, Component is) {
-        final Set<String> before = Bill.licenses(was);
-        final Set<String> after = Bill.licenses(is);
-        return before.equals(after)
-                ? Optional.empty()
-                : Optional.of(new Relicensed(key, before, after));
+    private static Optional<Component> withLicenseOf(Component one, List<Component> among) {
+        return among.stream()
+                .filter(other -> Bill.licenses(other).equals(Bill.licenses(one)))
+                .findFirst();
     }
 
-    private static Set<String> difference(
-            Map<String, Component> left, Map<String, Component> right) {
-        final Set<String> keys = new TreeSet<>(left.keySet());
-        keys.removeAll(right.keySet());
-        return keys;
+    private static String change(Component is, List<Component> before) {
+        return Bill.identity(is)
+                + ": "
+                + listed(licenses(before))
+                + " -> "
+                + listed(Bill.licenses(is));
+    }
+
+    private static Map<String, List<Component>> byName(Map<String, Component> components) {
+        final Map<String, List<Component>> named = new TreeMap<>();
+        components
+                .values()
+                .forEach(
+                        one ->
+                                named.computeIfAbsent(
+                                                Bill.unversioned(one), name -> new ArrayList<>())
+                                        .add(one));
+        return named;
+    }
+
+    private static Set<String> identities(List<Component> components) {
+        return components.stream()
+                .map(Bill::identity)
+                .collect(Collectors.toCollection(TreeSet::new));
+    }
+
+    private static Set<String> versions(List<Component> components) {
+        return components.stream()
+                .map(one -> String.valueOf(one.getVersion()))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private static Set<String> licenses(List<Component> components) {
+        return components.stream()
+                .flatMap(one -> Bill.licenses(one).stream())
+                .collect(Collectors.toCollection(TreeSet::new));
+    }
+
+    // The license goes on the line: an added component's has been compared with nothing.
+    private static String line(Component one) {
+        return Bill.identity(one) + "   " + shown(Bill.licenses(one));
     }
 
     private static String shown(Set<String> licenses) {
@@ -225,9 +250,4 @@ public final class CompareBills {
         err.println("This is not the same as 'nothing changed'.");
         return UNANSWERED;
     }
-
-    /** A component this run updated, by the key it left as and the key it arrived as. */
-    record Move(String from, String to) {}
-
-    private record Relicensed(String key, Set<String> before, Set<String> after) {}
 }

@@ -1,0 +1,2 @@
+title: "`compare-bills` stops for a third-party component that was not in the published bill, or for a changed license, and no longer for a newer version of a known component, which it lists as moved with both versions, nor for a component that is gone. `--expect-moved` is dropped, since every known component may move."
+type: fixed

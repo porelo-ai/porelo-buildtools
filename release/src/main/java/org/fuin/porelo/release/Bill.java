@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import org.cyclonedx.Version;
 import org.cyclonedx.exception.GeneratorException;
 import org.cyclonedx.exception.ParseException;
@@ -164,6 +165,44 @@ public record Bill(Map<String, Component> components) {
             return purl;
         }
         return component.getName() + "@" + component.getVersion();
+    }
+
+    /**
+     * What stays the same when a component's version changes.
+     *
+     * <p>Its purl without the version, and without the address and digest it was fetched by, which
+     * change with every version. Any other qualifier stays: one naming another registry makes it
+     * another component.
+     *
+     * @param component a component
+     * @return its purl without what names a version, or group and name when it has none
+     */
+    static String unversioned(Component component) {
+        final String purl = component.getPurl();
+        if (purl == null || purl.isBlank()) {
+            final String group = component.getGroup();
+            return group == null || group.isBlank()
+                    ? component.getName()
+                    : group + "/" + component.getName();
+        }
+        final int hash = purl.indexOf('#');
+        final String subpath = hash < 0 ? "" : purl.substring(hash);
+        final String whole = hash < 0 ? purl : purl.substring(0, hash);
+        final int query = whole.indexOf('?');
+        final String path = query < 0 ? whole : whole.substring(0, query);
+        final int version = path.lastIndexOf('@');
+        // A scope's own @ stands before the last slash.
+        final String name = version > path.lastIndexOf('/') + 1 ? path.substring(0, version) : path;
+        final String kept =
+                query < 0
+                        ? ""
+                        : Arrays.stream(whole.substring(query + 1).split("&"))
+                                .filter(
+                                        qualifier ->
+                                                !qualifier.startsWith("download_url=")
+                                                        && !qualifier.startsWith("checksum="))
+                                .collect(Collectors.joining("&"));
+        return name + (kept.isEmpty() ? "" : "?" + kept) + subpath;
     }
 
     /**
